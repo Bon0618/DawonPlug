@@ -2,3 +2,4 @@
 -keepclassmembers class com.bon.dawonplug.LoginActivity$Bridge {
     @android.webkit.JavascriptInterface <methods>;
 }
+-dontwarn androidx.webkit.**

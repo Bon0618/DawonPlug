@@ -13,6 +13,11 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
+import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewFeature;
+
+import java.util.Collections;
+
 /**
  * 다원 웹 로그인 페이지를 그대로 띄운다. 로그인이 끝나면 페이지가 AIPM 앱과 같은 방식으로
  * AndroidApp.setUserInfo(...) 를 부르고, 여기서 user_id 와 sso_token 만 앱 전용 저장소에 보관한다.
@@ -37,6 +42,14 @@ public class LoginActivity extends Activity {
         s.setSupportMultipleWindows(false);
         // 일부 소셜 로그인은 웹뷰 표시(; wv)를 막는다. AIPM 앱처럼 표시를 지운다.
         s.setUserAgentString(s.getUserAgentString().replace("; wv", ""));
+        // 구글 로그인 화면: AIPM 앱(ThingWebActivity)과 같은 브라우저 표시를 쓴다.
+        if (!googleClientId.isEmpty()) s.setUserAgentString("Chrome/56.0.0.0 Mobile");
+        // 웹뷰가 보내는 앱 식별 헤더(X-Requested-With)를 보내지 않는다.
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+                WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, Collections.<String>emptySet());
+            }
+        } catch (Throwable ignored) { }
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
