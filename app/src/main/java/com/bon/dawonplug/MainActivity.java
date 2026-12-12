@@ -383,7 +383,12 @@ public class MainActivity extends Activity {
             // 한 번 바로 닫힌 뒤에는 접속 조합을 시험해 본다 (세션당 한 번).
             if (ws != null && ws.wsSuffix != null && wsFails >= 1 && !ws.probed) {
                 ws.probed = true;
+                runOnUiThread(() -> say("실시간 연결 시험 중… (최대 1분, 앱을 화면에 띄워 두세요)"));
                 Live.probe(ws, id);
+                runOnUiThread(() -> {
+                    say("실시간 연결 시험 완료 — 이제 \"로그 복사\"를 눌러 보내 주세요");
+                    toast("연결 시험 완료");
+                });
             }
             runOnUiThread(() -> {
                 wsConnecting = false;
@@ -441,6 +446,7 @@ public class MainActivity extends Activity {
 
     private void showLive(String w, String wh) {
         if (isFinishing() || isDestroyed()) return;
+        if (lastWsWatt == 0) { say("실시간 수신 중"); toast("실시간 수신 시작"); }
         wsFails = 0;
         if (w != null) { setWatt(w); lastWsWatt = System.currentTimeMillis(); }
         if (wh != null) energy.setText("사용량  " + fmtKwh(wh) + " kWh");
