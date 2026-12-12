@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
         v.setText(t);
         v.setTextSize(sp);
         v.setTextColor(color);
+        v.setIncludeFontPadding(false);
         if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
         return v;
     }
@@ -74,8 +75,8 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setBackground(round(cCard, 30));
-        c.setPadding(dp(22), dp(20), dp(22), dp(22));
-        root.addView(c, mp(12));
+        c.setPadding(dp(20), dp(16), dp(20), dp(18));
+        root.addView(c, mp(10));
         return c;
     }
 
@@ -95,14 +96,14 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(cBg);
-        root.setPadding(dp(16), dp(24), dp(16), dp(32));
+        root.setPadding(dp(16), dp(8), dp(16), dp(24));
 
         // One UI 스타일의 큰 제목 영역
         TextView title = tv("다원 플러그", 34, cText, true);
-        title.setPadding(dp(8), dp(64), 0, dp(4));
+        title.setPadding(dp(8), dp(4), 0, dp(2));
         root.addView(title);
         TextView sub = tv("스마트 플러그 B540W", 14, cSub, false);
-        sub.setPadding(dp(8), 0, 0, dp(12));
+        sub.setPadding(dp(8), 0, 0, dp(6));
         root.addView(sub);
 
         // 상태 카드
@@ -116,7 +117,7 @@ public class MainActivity extends Activity {
         c1.addView(top);
         watt = tv("— W", 60, cText, false);
         watt.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        watt.setPadding(0, dp(8), 0, dp(8));
+        watt.setPadding(0, dp(4), 0, dp(6));
         c1.addView(watt);
         LinearLayout sub2 = new LinearLayout(this);
         temp = tv("내부온도  —", 14, cSub, false);
@@ -153,7 +154,7 @@ public class MainActivity extends Activity {
         r1.addView(sw);
         c3.addView(r1);
         TextView cap = tv("갱신 주기", 13, cSub, false);
-        cap.setPadding(0, dp(14), 0, dp(8));
+        cap.setPadding(0, dp(10), 0, dp(6));
         c3.addView(cap);
         LinearLayout st = new LinearLayout(this);
         st.setGravity(Gravity.CENTER_VERTICAL);
@@ -171,7 +172,7 @@ public class MainActivity extends Activity {
         LinearLayout c4 = card(root);
         c4.addView(tv("설정", 17, cText, true));
         TextView lbl = tv("기기 ID (AIPM 앱 > 기기정보 > Did)", 13, cSub, false);
-        lbl.setPadding(0, dp(12), 0, dp(6));
+        lbl.setPadding(0, dp(8), 0, dp(4));
         c4.addView(lbl);
         dev = new EditText(this);
         dev.setSingleLine(true);
