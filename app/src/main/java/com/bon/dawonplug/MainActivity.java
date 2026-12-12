@@ -187,6 +187,7 @@ public class MainActivity extends Activity {
         setTheme(night ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         super.onCreate(b);
         Prefs.syncSecrets(this);
+        BG.execute(this::cleanLeftovers);
         L.d("앱 시작 v" + ver() + " (Android " + Build.VERSION.RELEASE + ", 테마 " + th + ")");
 
         cBg = night ? 0xFF000000 : 0xFFF6F6F6;
@@ -366,6 +367,30 @@ public class MainActivity extends Activity {
         sv.setBackgroundColor(cBg);
         sv.addView(root);
         setContentView(sv);
+    }
+
+    /**
+     * 예전 분석 버전에서 쓰던 웹뷰가 남긴 파일(쿠키·저장소·그래픽 캐시 등)을 지운다.
+     * 지금 앱은 웹뷰를 쓰지 않으므로 다시 생기지 않는다. 로그인 값·설정(shared_prefs)은 건드리지 않는다.
+     */
+    private void cleanLeftovers() {
+        java.io.File data = new java.io.File(getApplicationInfo().dataDir);
+        java.io.File[] targets = {
+                new java.io.File(data, "app_webview"), new java.io.File(data, "app_textures"),
+                new java.io.File(data, "app_hws_webview"), new java.io.File(getCacheDir(), "WebView"),
+                new java.io.File(getCacheDir(), "org.chromium.android_webview"), new java.io.File(data, "code_cache")};
+        long freed = 0;
+        for (java.io.File f : targets) if (f.exists()) freed += delete(f);
+        if (freed > 0) L.d("남은 웹뷰 파일 정리 " + (freed / 1024) + "KB");
+    }
+
+    private static long delete(java.io.File f) {
+        long n = 0;
+        java.io.File[] kids = f.isDirectory() ? f.listFiles() : null;
+        if (kids != null) for (java.io.File k : kids) n += delete(k);
+        else n += f.length();
+        f.delete();
+        return n;
     }
 
     private String ver() {
