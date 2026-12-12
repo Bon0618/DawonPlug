@@ -535,7 +535,7 @@ public class MainActivity extends Activity {
         live.close();
         say("원본 비교 중… 40초 동안 앱을 화면에 띄워 두세요");
         String[] lg = {Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site")};
-        new WebCompare(this, Prefs.get(this, "dev"), term(), lg).run(rootView, 40, summary -> {
+        new WebCompare(this, Prefs.get(this, "dev"), term(), lg).withOurs(webSess).run(rootView, 40, summary -> {
             comparing = false;
             say("원본 비교 완료 — \"로그 복사\"를 눌러 보내 주세요");
             toast("원본 비교 완료");

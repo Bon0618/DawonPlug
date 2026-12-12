@@ -30,7 +30,13 @@ final class WebCompare {
     private boolean loginSent;
     private String ua;
 
+    private Api.WebSession ours;
+    private boolean crossDone;
+
     WebCompare(Activity a, String dev, String term, String[] login) { act = a; myDev = dev; this.term = term; this.login = login; }
+
+    /** 교차 시험에 쓸 우리 앱의 웹 세션 (없으면 교차 시험 일부를 건너뛴다). */
+    WebCompare withOurs(Api.WebSession s) { ours = s; return this; }
 
     /** 앱 기능에서 쓰는 AIPM 브리지 흉내 (화면이 멈추지 않도록 기본값만 돌려준다). */
     @SuppressWarnings("unused")
@@ -131,10 +137,54 @@ final class WebCompare {
     private void attachWatch(WebView v, int tries) {
         if (web == null) return;
         v.evaluateJavascript(WATCH, r -> {
+            if (r != null && (r.contains("ok") || r.contains("already")) && !crossDone) {
+                crossDone = true;
+                new Handler(Looper.getMainLooper()).postDelayed(() -> cross(v), 3000);
+            }
             if (r != null && r.contains("none") && tries < 10) {
                 if (tries == 0) L.d("원본 웹소켓 아직 없음, 기다림");
                 new Handler(Looper.getMainLooper()).postDelayed(() -> attachWatch(v, tries + 1), 1000);
             } else if (r != null && r.contains("none")) L.d("원본 화면에 웹소켓이 만들어지지 않음");
+        });
+    }
+
+    /** 원본 메시지와 우리 메시지를 맞바꿔 접속해 본다. 메시지 내용은 기록하지 않고 결과만 남긴다. */
+    private void cross(WebView v) {
+        if (web == null) return;
+        v.evaluateJavascript("(function(){return [window.message||'', navigator.userAgent, document.cookie.split(';').length].join('\\u0001');})()", r -> {
+            String[] p;
+            try { p = new org.json.JSONTokener(r).nextValue().toString().split("\u0001"); } catch (Exception e) { L.d("원본 메시지 읽기 실패"); return; }
+            final String orig = p.length > 0 ? p[0] : "";
+            if (orig.isEmpty()) { L.d("원본 메시지를 읽지 못함"); return; }
+            for (String part : orig.split(";")) L.addSecret(part);
+            String[] o = orig.split(";", -1);
+            StringBuilder cmp = new StringBuilder("원본 메시지 " + orig.length() + "자, 칸 " + o.length + "개 (각 길이: ");
+            for (String x : o) cmp.append(x.length()).append(' ');
+            cmp.append(")");
+            L.d(cmp.toString());
+            if (ours != null && ours.wsMessage != null) {
+                String[] m = ours.wsMessage.split(";", -1);
+                StringBuilder c2 = new StringBuilder("우리 메시지 " + ours.wsMessage.length() + "자, 칸 " + m.length + "개 (각 길이: ");
+                for (String x : m) c2.append(x.length()).append(' ');
+                c2.append("), 칸별 같음: ");
+                for (int i = 0; i < Math.max(o.length, m.length); i++)
+                    c2.append(i < o.length && i < m.length && o[i].equals(m[i]) ? "O" : "X");
+                L.d(c2.toString());
+            }
+            L.d("원본 웹뷰 UA가 우리와 " + (p.length > 1 && p[1].contains("; wv)") ? "다름(웹뷰 표시 있음)" : "확인 불가"));
+            // 시험 A: 원본 메시지를 우리 앱 웹소켓으로
+            new Thread(() -> {
+                String res = Live.quickTest(ours, orig);
+                L.d("시험 A (원본 메시지 → 우리 웹소켓): " + res);
+            }).start();
+            // 시험 B: 우리 메시지를 원본 화면 안의 웹소켓으로
+            if (ours != null && ours.wsMessage != null) {
+                String js = "(function(){var t0=Date.now();var n=0;var w=new (Object.getPrototypeOf(window.websocket).constructor)('wss://dwws.dawonai.com:18444/mqreceiver/v1/devices/webSocket');"
+                        + "w.onopen=function(){w.send(" + org.json.JSONObject.quote(ours.wsMessage) + ");};"
+                        + "w.onmessage=function(){n++;if(n==1){DP.log('시험 B (우리 메시지 → 원본 웹소켓): 메시지 받음');w.close();}};"
+                        + "w.onclose=function(e){if(n==0)DP.log('시험 B (우리 메시지 → 원본 웹소켓): 닫힘 '+e.code+' ('+(Date.now()-t0)+'ms)');};})()";
+                v.evaluateJavascript(js, null);
+            } else L.d("시험 B 건너뜀 (우리 세션 없음)");
         });
     }
 
