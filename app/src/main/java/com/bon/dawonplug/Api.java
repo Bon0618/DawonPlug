@@ -208,6 +208,14 @@ final class Api {
                     String info = http(WEB + "/iot2/product/aiSmartPlugInfo.opi?devicesId=" + enc(did), null, cm);
                     L.d("상세 페이지 " + info.length() + "자");
                     logEndpoints(info);
+                    // 실시간 값 수신 방식(웹소켓) 단서: 주소·연결·구독·메시지 처리 부분 주변만 남긴다.
+                    logContext(info, "wss?://|WebSocket|dwws|18444|\\.subscribe|onmessage|stomp|SockJS|socket\\.io|mqtt", 14);
+                    for (String js : scripts(info)) {
+                        if (js.contains("jquery") || js.contains("vue.min") || js.contains("echarts")) continue;
+                        String code = http(WEB + js, null, cm);
+                        L.d("스크립트 " + js + " " + code.length() + "자");
+                        logContext(code, "wss?://|WebSocket|dwws|18444|\\.subscribe|onmessage|stomp|SockJS|socket\\.io|mqtt", 8);
+                    }
                     break;
                 }
             }
@@ -233,6 +241,15 @@ final class Api {
             L.d("요청 " + f.group(1) + " {" + keys.trim() + "}");
             n++;
         }
+    }
+
+    private static final Pattern SCRIPT = Pattern.compile("<script[^>]+src=['\"](/iot2/[^'\"?]+)");
+
+    private static LinkedHashSet<String> scripts(String page) {
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        Matcher m = SCRIPT.matcher(page);
+        while (m.find()) out.add(m.group(1));
+        return out;
     }
 
     /** JSON 응답의 키 이름과 배열 길이만 보여준다 (값은 숨김). */
@@ -274,7 +291,7 @@ final class Api {
         Matcher m = Pattern.compile(re).matcher(page);
         int n = 0;
         while (m.find() && n < max) {
-            int a = Math.max(0, m.start() - 90), z = Math.min(page.length(), m.end() + 90);
+            int a = Math.max(0, m.start() - 120), z = Math.min(page.length(), m.end() + 160);
             L.d("문맥: " + page.substring(a, z).replaceAll("\\s+", " "));
             n++;
         }
