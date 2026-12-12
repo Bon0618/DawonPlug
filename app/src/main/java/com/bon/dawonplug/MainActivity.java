@@ -41,7 +41,8 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 11, REQ_IMPORT = 12;
     private static final int ACCENT = 0xFF3E91FF;
-    private static final int[] IVS = {2, 3, 5, 10, 15, 30, 60};
+    /** 보조 조회(온도·전원) 주기. 실시간 W는 웹소켓으로 받는다. */
+    private static final int[] IVS = {10, 15, 30, 60, 120};
     private static final String[] THEMES = {"sys", "light", "dark"};
     private static final String[] THEME_NAMES = {"시스템", "라이트", "다크"};
 
@@ -56,6 +57,13 @@ public class MainActivity extends Activity {
     private final Runnable loop = this::tick;
     private boolean resumed, busy, running;
     private String lastShown = "";
+    private final Live live = new Live();
+    /** 웹 로그인 세션은 앱이 살아 있는 동안 재사용한다 (AIPM 처럼 열 때 한 번). */
+    private static Api.WebSession webSess;
+    private boolean wsConnecting;
+    private int wsFails;
+    private long lastWsWatt;
+    private final Runnable wsRetry = this::startWs;
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
 
@@ -197,7 +205,7 @@ public class MainActivity extends Activity {
         sw.setOnCheckedChangeListener((c, v) -> { Prefs.putFlag(this, "nolive", !v); L.d("실시간 갱신 " + (v ? "켬" : "끔")); startLive(); });
         r1.addView(sw);
         c3.addView(r1);
-        c3.addView(caption("갱신 주기"));
+        c3.addView(caption("보조 조회 주기 (온도·전원) — 전력(W)은 실시간 수신"));
         LinearLayout st = new LinearLayout(this);
         st.setGravity(Gravity.CENTER_VERTICAL);
         ivText = tv("", 22, cText, true);
@@ -247,7 +255,7 @@ public class MainActivity extends Activity {
         c5.addView(pill("로그아웃 (이 앱에서만 지움)", cFill, cText, v -> {
             if (!Prefs.loggedIn(this)) { say("로그인 값이 없어요"); return; }
             new AlertDialog.Builder(this).setMessage("이 앱에 저장된 로그인 값을 지울까요?\nAIPM 앱의 로그인은 그대로예요.")
-                    .setPositiveButton("지우기", (d, w) -> { Prefs.clearLogin(this); L.d("로그인 값 삭제"); updateLogin(); say("로그인 값을 지웠어요"); })
+                    .setPositiveButton("지우기", (d, w) -> { Prefs.clearLogin(this); webSess = null; live.close(); L.d("로그인 값 삭제"); updateLogin(); say("로그인 값을 지웠어요"); })
                     .setNegativeButton("취소", null).show();
         }), mp(8));
         TextView warn = tv("내보낸 파일에는 로그인 토큰이 들어 있어요. 다른 사람과 공유하지 마세요.", 12, cSub, false);
@@ -321,6 +329,8 @@ public class MainActivity extends Activity {
         resumed = false;
         running = false;
         h.removeCallbacks(loop);
+        h.removeCallbacks(wsRetry);
+        live.close();
     }
 
     @Override
@@ -353,14 +363,91 @@ public class MainActivity extends Activity {
     private void startLive() {
         h.removeCallbacks(loop);
         running = resumed && !Prefs.flag(this, "nolive");
+        if (running) startWs();
+        else { h.removeCallbacks(wsRetry); live.close(); }
         if (resumed) tick();
+    }
+
+    /** AIPM 과 같은 웹소켓 실시간 수신을 시작한다. 실패하면 점점 길게 기다렸다 다시 시도한다. */
+    private void startWs() {
+        h.removeCallbacks(wsRetry);
+        if (!running || live.isOpen() || wsConnecting) return;
+        if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
+        wsConnecting = true;
+        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
+        final String term = term();
+        BG.execute(() -> {
+            if (webSess == null || webSess.wsSuffix == null)
+                webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
+            final Api.WebSession ws = webSess;
+            runOnUiThread(() -> {
+                wsConnecting = false;
+                if (!running) return;
+                if (ws == null || ws.wsSuffix == null) { scheduleWsRetry(); return; }
+                live.connect(id, ws.wsSuffix, dv, new Live.Listener() {
+                    @Override
+                    public void onValues(String w, String wh, org.json.JSONObject raw) {
+                        runOnUiThread(() -> showLive(w, wh));
+                    }
+
+                    @Override
+                    public void onState(boolean connected, String why) {
+                        runOnUiThread(() -> {
+                            if (connected) { wsFails = 0; return; }
+                            if (running) scheduleWsRetry();
+                        });
+                    }
+                });
+            });
+        });
+    }
+
+    private void scheduleWsRetry() {
+        wsFails++;
+        // 두 번 연속 실패하면 웹 로그인부터 다시 한다.
+        if (wsFails >= 2) webSess = null;
+        int[] waits = {5, 15, 30, 60, 120};
+        int sec = waits[Math.min(wsFails - 1, waits.length - 1)];
+        L.d("웹소켓 " + sec + "초 뒤 다시 시도");
+        h.postDelayed(wsRetry, sec * 1000L);
+    }
+
+    /** AIPM 화면과 같은 자릿수: W는 10 미만이면 소수 1자리, kWh는 10 미만이면 소수 2자리. */
+    private static String fmtWatt(String v) {
+        try {
+            double d = Double.parseDouble(v);
+            return String.format(java.util.Locale.US, d < 10 ? "%.1f" : "%.0f", d);
+        } catch (Exception e) { return v; }
+    }
+
+    private static String fmtKwh(String v) {
+        try {
+            double d = Double.parseDouble(v);
+            return String.format(java.util.Locale.US, d < 10 ? "%.2f" : d < 100 ? "%.1f" : "%.0f", d);
+        } catch (Exception e) { return v; }
+    }
+
+    private void setWatt(String w) {
+        String x = fmtWatt(w);
+        SpannableString sp = new SpannableString(x + " W");
+        sp.setSpan(new RelativeSizeSpan(0.4f), x.length(), sp.length(), 0);
+        watt.setText(sp);
+    }
+
+    private void showLive(String w, String wh) {
+        if (isFinishing() || isDestroyed()) return;
+        if (w != null) { setWatt(w); lastWsWatt = System.currentTimeMillis(); }
+        if (wh != null) energy.setText("사용량  " + fmtKwh(wh) + " kWh");
+        upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 실시간");
+        String line = "실시간 W=" + w + " kWh=" + wh;
+        if (!line.equals(lastShown)) { L.d(line); lastShown = line; }
     }
 
     private String term() {
         return android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
     }
 
-    /** 장치에 최신 값 보고를 요청한 뒤 조회해 화면에 반영하고, 실시간이면 다음 갱신을 예약한다. */
+    /** 서버에 저장된 값(온도·전원 등)을 조회한다. AIPM 처럼 장치에 보고 요청은 보내지 않는다. */
     private void tick() {
         if (busy) return;
         if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
@@ -370,8 +457,6 @@ public class MainActivity extends Activity {
         final long t0 = System.currentTimeMillis();
         BG.execute(() -> {
             Api.verbose = false;
-            Api.readValues(id, auth, term, dv, true);
-            try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
             final Api.Res r = Api.readValues(id, auth, term, dv, false);
             Api.verbose = true;
             final Api.Values vals = r.ok() ? Api.parseValues(r.body) : null;
@@ -398,15 +483,11 @@ public class MainActivity extends Activity {
             state.setText(on ? "켜짐" : "꺼짐");
             state.setTextColor(on ? ACCENT : cSub);
         }
-        if (w != null) {
-            String x = f1(w);
-            SpannableString sp = new SpannableString(x + " W");
-            sp.setSpan(new RelativeSizeSpan(0.4f), x.length(), sp.length(), 0);
-            watt.setText(sp);
-        }
+        boolean wsFresh = System.currentTimeMillis() - lastWsWatt < 60000;
+        if (w != null && !wsFresh) setWatt(w);
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
-        if (e != null) energy.setText("누적  " + e);
-        upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 갱신");
+        if (e != null && !wsFresh) energy.setText("누적  " + e);
+        if (!wsFresh) upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 조회");
         if (msg.length() > 0) msg.setText("");
         // 값이 바뀔 때만 로그에 남긴다.
         String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + e;
@@ -429,7 +510,7 @@ public class MainActivity extends Activity {
         String t = "DawonPlug v" + ver() + " / Android " + Build.VERSION.RELEASE + " / " + Build.MODEL
                 + "\n로그인 값: " + (Prefs.loggedIn(this) ? "있음" : "없음")
                 + ", 기기: " + (Prefs.get(this, "dev").isEmpty() ? "없음" : Prefs.get(this, "dev"))
-                + ", 실시간: " + (Prefs.flag(this, "nolive") ? "끔" : IVS[ivIdx()] + "초")
+                + ", 실시간: " + (Prefs.flag(this, "nolive") ? "끔" : "웹소켓 " + (live.isOpen() ? "연결됨" : "끊김") + ", 보조 " + IVS[ivIdx()] + "초")
                 + "\n화면: " + msg.getText()
                 + "\n──── 로그 ────\n" + L.dump();
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
@@ -469,6 +550,7 @@ public class MainActivity extends Activity {
         L.d("기기 저장 " + id);
         updateLogin();
         say("기기를 저장했어요");
+        live.close();
         startLive();
     }
 
@@ -486,7 +568,10 @@ public class MainActivity extends Activity {
             if (list.isEmpty()) {
                 java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
                 ids.addAll(devicesFromAipm());
-                if (ids.isEmpty()) ids.addAll(Api.devicesByWeb(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term, Prefs.get(this, "dev")));
+                if (ids.isEmpty()) {
+                    if (webSess == null) webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
+                    ids.addAll(Api.devicesByWeb(webSess));
+                }
                 if (!ids.isEmpty()) {
                     StringBuilder b = new StringBuilder();
                     for (String s : ids) b.append(s).append(',');
@@ -582,6 +667,8 @@ public class MainActivity extends Activity {
                 Prefs.put(this, "site", j.optString("site", ""));
                 String d = j.optString("device_id", "");
                 if (!d.isEmpty()) { Prefs.put(this, "dev", d); Prefs.put(this, "devname", j.optString("device_name", "")); dev.setText(d); }
+                webSess = null;
+                live.close();
                 L.d("로그인 값 불러오기 성공" + (d.isEmpty() ? "" : " (기기 포함)"));
                 updateLogin();
                 say("불러왔어요");
@@ -680,6 +767,7 @@ public class MainActivity extends Activity {
                         Prefs.put(this, "name", pick(xml, "sName"));
                         Prefs.put(this, "site", pick(xml, "sSite"));
                         L.d("AIPM 로그인 값 가져옴");
+                        webSess = null;
                         result = "가져왔어요";
                     }
                 }

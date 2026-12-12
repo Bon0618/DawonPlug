@@ -25,8 +25,16 @@ final class L {
         for (String x : v) if (x != null && x.indexOf('/') > 2) SECRETS.add(x.substring(0, x.indexOf('/')));
     }
 
+    private static final java.util.HashSet<String> EXTRA = new java.util.HashSet<>();
+
+    /** 서버에서 받은 인증 값처럼 로그인 값 외에 가려야 할 값을 추가한다. */
+    static synchronized void addSecret(String x) {
+        if (x != null && x.length() >= 6) EXTRA.add(x);
+    }
+
     private static String scrub(String s) {
         for (String x : SECRETS) if (s.contains(x)) s = s.replace(x, "[가림]");
+        for (String x : EXTRA) if (s.contains(x)) s = s.replace(x, "[가림]");
         return EMAIL.matcher(s).replaceAll("[가림]");
     }
 
