@@ -3,7 +3,6 @@ plugins {
 }
 
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 }
 
 android {
@@ -14,8 +13,8 @@ android {
         applicationId = "com.bon.dawonplug"
         minSdk = 26
         targetSdk = 34
-        versionCode = 49
-        versionName = "0.6.3"
+        versionCode = 50
+        versionName = "0.7.0"
     }
 
     // 서명 키는 저장소에 두지 않는다. 시크릿(KEYSTORE_BASE64, KEYSTORE_PASSWORD)이 있으면

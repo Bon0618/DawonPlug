@@ -75,6 +75,9 @@ public class MainActivity extends Activity {
     private static final String[] TGTS = {"hour", "day", "month", "year"};
     private String chartDiv = "POWER", chartTgt = "hour";
     private boolean chartLoading;
+    /** 탭을 오갈 때 같은 그래프를 다시 받지 않도록 1분 동안 기억한다 (전력/요금 × 기간 최대 8개). */
+    private final java.util.HashMap<String, Api.Chart> chartCache = new java.util.HashMap<>();
+    private final java.util.HashMap<String, Long> chartAt = new java.util.HashMap<>();
 
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
@@ -638,6 +641,12 @@ public class MainActivity extends Activity {
     /** 원본 상세 화면과 같은 요청으로 그래프 데이터를 받아 그린다. 세션이 만료됐으면 한 번 다시 로그인한다. */
     private void loadChart() {
         if (chartLoading || !Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
+        final String ck = chartDiv + "|" + chartTgt;
+        Long at = chartAt.get(ck);
+        if (at != null && System.currentTimeMillis() - at < 60000 && chartCache.get(ck) != null) {
+            showChart(chartTgt, chartCache.get(ck));
+            return;
+        }
         chartLoading = true;
         chartEmpty.setText("불러오는 중…");
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
@@ -655,6 +664,8 @@ public class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 if (!tgt.equals(chartTgt) || !div.equals(chartDiv)) { loadChart(); return; }
                 if (res == null) { chartEmpty.setText("그래프를 불러오지 못했어요"); return; }
+                chartCache.put(div + "|" + tgt, res);
+                chartAt.put(div + "|" + tgt, System.currentTimeMillis());
                 showChart(tgt, res);
             });
         });
@@ -730,6 +741,8 @@ public class MainActivity extends Activity {
         L.d("기기 저장 " + id);
         updateLogin();
         say("기기를 저장했어요");
+        chartCache.clear();
+        chartAt.clear();
         live.close();
         startLive();
     }
@@ -744,21 +757,10 @@ public class MainActivity extends Activity {
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth");
         final String term = term();
         BG.execute(() -> {
-            LinkedHashMap<String, String> list = Api.devicesByWidget(id, auth, "");
-            if (list.isEmpty()) {
-                java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
-                ids.addAll(devicesFromAipm());
-                if (ids.isEmpty()) {
-                    if (webSess == null) webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
-                    ids.addAll(Api.devicesByWeb(webSess));
-                }
-                if (!ids.isEmpty()) {
-                    StringBuilder b = new StringBuilder();
-                    for (String s : ids) b.append(s).append(',');
-                    list = Api.devicesByWidget(id, auth, b.toString());
-                    for (String s : ids) if (!list.containsKey(s)) list.put(s, "");
-                }
-            }
+            // 원본 제품 목록과 같은 device_list.opi 로 기기 목록을 받는다.
+            if (webSess == null || !Api.refreshKey(webSess, id))
+                webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
+            LinkedHashMap<String, String> list = Api.devicesByWeb(webSess);
             final LinkedHashMap<String, String> res = list;
             runOnUiThread(() -> {
                 if (res.isEmpty()) { say("서버에서 기기를 찾지 못했어요. 기기 ID를 직접 입력하세요"); return; }
@@ -779,19 +781,6 @@ public class MainActivity extends Activity {
                         .setNegativeButton("취소", null).show();
             });
         });
-    }
-
-    /** 루트로 AIPM 저장소에서 기기 ID 모양의 값만 찾는다 (실패하면 빈 목록). */
-    private ArrayList<String> devicesFromAipm() {
-        ArrayList<String> out = new ArrayList<>();
-        try {
-            String xml = readAipmPrefs();
-            if (xml == null) return out;
-            java.util.regex.Matcher m = Api.DEV_ID.matcher(xml);
-            while (m.find()) if (!out.contains(m.group())) out.add(m.group());
-        } catch (Exception ignored) { }
-        L.d("AIPM 저장소의 기기 ID " + out.size() + "개");
-        return out;
     }
 
     // ───────── 로그인 값: 내보내기 / 불러오기 ─────────

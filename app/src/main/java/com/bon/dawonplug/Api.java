@@ -27,7 +27,6 @@ final class Api {
     private static final String WEB = "https://dawonai.com";
     private static final String P_SET = "/api/v1/devices/control/set?target=mqtt";
     private static final String P_CHECK = "/api/v1/devices/control/check";
-    private static final String P_WIDGET = "/api/v1/devices/widget/get";
     private static final String UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36";
     private static final Pattern META = Pattern.compile("\"(result|reason|message|error|status)\"\\s*:\\s*\"([^\"]{0,60})\"");
     static final Pattern DEV_ID = Pattern.compile("DAWONDNS-[A-Za-z0-9_]+-[0-9A-Za-z]+");
@@ -165,24 +164,6 @@ final class Api {
             JSONArray a = (JSONArray) o;
             for (int i = 0; i < a.length() && i < 20; i++) collect(a.opt(i), v, depth + 1);
         }
-    }
-
-    /** 계정 기기 목록 (deviceId → 표시 이름). devs 가 빈 문자열이면 전체가 오는지 시도한다. */
-    static LinkedHashMap<String, String> devicesByWidget(String id, String auth, String devs) {
-        LinkedHashMap<String, String> out = new LinkedHashMap<>();
-        try {
-            Res r = post(P_WIDGET, new JSONObject().put("account", account(id, auth)).put("devices", devs));
-            if (r.ok()) {
-                JSONArray a = new JSONObject(r.body).optJSONArray("result");
-                for (int i = 0; a != null && i < a.length(); i++) {
-                    JSONObject d = a.optJSONObject(i);
-                    String did = d == null ? "" : d.optString("deviceId", "");
-                    if (!did.isEmpty()) out.put(did, d.optString("displayName", ""));
-                }
-            }
-        } catch (Exception ignored) { }
-        L.d("기기 목록(widget/get" + (devs.isEmpty() ? " 전체" : "") + ") " + out.size() + "개");
-        return out;
     }
 
     /** 웹 로그인 세션. wsSuffix 는 웹소켓 첫 메시지에 들어가는 인증 부분(아이디 뒤에 붙는 값). */
@@ -324,18 +305,27 @@ final class Api {
         }
     }
 
-    /** 웹 세션으로 계정 기기 목록(device_list.opi)에서 기기 ID를 찾는다. */
-    static LinkedHashSet<String> devicesByWeb(WebSession ws) {
-        LinkedHashSet<String> out = new LinkedHashSet<>();
+    /**
+     * 계정 기기 목록 (기기 ID → 표시 이름). 원본 제품 목록 화면과 같은 device_list.opi 응답을 쓴다
+     * (웹소켓 키를 받을 때 이미 받아 둔 응답을 재사용).
+     */
+    static LinkedHashMap<String, String> devicesByWeb(WebSession ws) {
+        LinkedHashMap<String, String> out = new LinkedHashMap<>();
         if (ws == null) return out;
         try {
             String list = ws.deviceList != null ? ws.deviceList : http(WEB + "/iot2/product/device_list.opi", null, ws.cm);
-            Matcher m = DEV_ID.matcher(list);
-            while (m.find()) out.add(m.group());
-            L.d("웹 기기 목록 " + out.size() + "개");
+            JSONArray a = new JSONObject(list.trim()).optJSONArray("devices");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject d = a.optJSONObject(i);
+                if (d == null) continue;
+                String id = d.optString("device_id", "");
+                JSONObject pf = d.optJSONObject("device_profile");
+                if (!id.isEmpty()) out.put(id, pf == null ? "" : pf.optString("display_name", ""));
+            }
         } catch (Exception e) {
-            L.d("웹 기기 목록 실패 " + e.getClass().getSimpleName());
+            L.d("웹 기기 목록 해석 실패 " + e.getClass().getSimpleName());
         }
+        L.d("웹 기기 목록 " + out.size() + "개");
         return out;
     }
 
