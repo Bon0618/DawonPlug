@@ -381,6 +381,9 @@ public class MainActivity extends Activity {
                 new java.io.File(getCacheDir(), "org.chromium.android_webview"), new java.io.File(data, "code_cache")};
         long freed = 0;
         for (java.io.File f : targets) if (f.exists()) freed += delete(f);
+        // 웹뷰가 no_backup 에도 파일을 남긴다 (이 앱은 이 폴더를 쓰지 않는다). 폴더는 두고 내용만 지운다.
+        java.io.File[] nb = getNoBackupFilesDir().listFiles();
+        if (nb != null) for (java.io.File f : nb) freed += delete(f);
         if (freed > 0) L.d("남은 웹뷰 파일 정리 " + (freed / 1024) + "KB");
     }
 
@@ -604,11 +607,11 @@ public class MainActivity extends Activity {
         boolean wsFresh = System.currentTimeMillis() - lastWsWatt < 60000;
         if (w != null && !wsFresh) setWatt(w);
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
-        if (e != null && !wsFresh) energy.setText("누적  " + e);
+        if (e != null && !wsFresh) energy.setText("누적  " + fmtKwh(e) + " kWh");
         if (!live.isOpen()) upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " (연결 끊김)");
         if (isError(msg.getText().toString())) say("");
         // 값이 바뀔 때만 로그에 남긴다.
-        String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + e;
+        String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + (e == null ? null : fmtKwh(e));
         if (!line.equals(lastShown)) { L.d("값 " + line); lastShown = line; }
     }
 
