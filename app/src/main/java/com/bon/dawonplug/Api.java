@@ -213,12 +213,12 @@ final class Api {
                     L.d("상세 페이지 " + info.length() + "자");
                     logEndpoints(info);
                     // 실시간 값 수신 방식(웹소켓) 단서: 주소·연결·구독·메시지 처리 부분 주변만 남긴다.
-                    logContext(info, "wss?://|WebSocket|dwws|18444|\\.subscribe|onmessage|stomp|SockJS|socket\\.io|mqtt", 14);
+                    logContext(info, LIVE_RE, 20);
                     for (String js : scripts(info)) {
                         if (js.contains("jquery") || js.contains("vue.min") || js.contains("echarts")) continue;
                         String code = http(WEB + js, null, cm);
                         L.d("스크립트 " + js + " " + code.length() + "자");
-                        logContext(code, "wss?://|WebSocket|dwws|18444|\\.subscribe|onmessage|stomp|SockJS|socket\\.io|mqtt", 8);
+                        logContext(code, LIVE_RE, 8);
                     }
                     break;
                 }
@@ -246,6 +246,9 @@ final class Api {
             n++;
         }
     }
+
+    /** 실시간 값 수신 단서: 웹소켓 연결·메시지 처리, 또는 주기적 재조회(setInterval/setTimeout). */
+    private static final String LIVE_RE = "wss?://|WebSocket|dwws|18444|\\.subscribe|onmessage|stomp|SockJS|socket\\.io|mqtt|setInterval|setTimeout\\([^,]{0,80},\\s*\\d{3,}";
 
     private static final Pattern SCRIPT = Pattern.compile("<script[^>]+src=['\"](/iot2/[^'\"?]+)");
 
