@@ -243,10 +243,13 @@ public class MainActivity extends Activity {
         live2.addView(side);
         c1.addView(live2);
 
+        // 안내 띠: 상태 카드 맨 아래, 알릴 일이 있을 때만 보인다.
         msg = tv("", 13, cSub, false);
         msg.setTextIsSelectable(true);
-        msg.setPadding(dp(8), dp(6), dp(8), 0);
-        root.addView(msg);
+        msg.setBackground(round(cFill, 14));
+        msg.setPadding(dp(12), dp(8), dp(12), dp(8));
+        msg.setVisibility(View.GONE);
+        c1.addView(msg, mp(10));
 
         // 사용량 그래프 (원본 상세 화면과 같은 구성: 요금/전력, Hour/Day/Month/Year)
         LinearLayout cg = card(root, null);
@@ -504,7 +507,7 @@ public class MainActivity extends Activity {
     /** 웹소켓으로 받은 값 표시 (원본 제품 목록 화면과 같은 항목). */
     private void showLive(org.json.JSONObject j) {
         if (isFinishing() || isDestroyed()) return;
-        if (lastWsWatt == 0) { say("실시간 수신 중"); toast("실시간 수신 시작"); }
+        if (lastWsWatt == 0 && isError(msg.getText().toString())) say("");
         wsFails = 0;
         lastWsWatt = System.currentTimeMillis();
         String w = opt(j, "value_watt"), wh = opt(j, "value_watth"), t = opt(j, "value_product_temp"),
@@ -575,7 +578,7 @@ public class MainActivity extends Activity {
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
         if (e != null && !wsFresh) energy.setText("누적  " + e);
         if (!live.isOpen()) upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " (연결 끊김)");
-        if (msg.length() > 0) msg.setText("");
+        if (isError(msg.getText().toString())) say("");
         // 값이 바뀔 때만 로그에 남긴다.
         String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + e;
         if (!line.equals(lastShown)) { L.d("값 " + line); lastShown = line; }
@@ -586,9 +589,25 @@ public class MainActivity extends Activity {
         im.hideSoftInputFromWindow(dev.getWindowToken(), 0);
     }
 
+    private final Runnable hideMsg = () -> say("");
+
+    private static boolean isError(String s) {
+        return s.contains("실패") || s.contains("못") || s.contains("오류") || s.contains("거부") || s.contains("없어요") || s.contains("만료");
+    }
+
+    /**
+     * 안내 띠 표시. 빈 문자열이면 숨긴다.
+     * 오류는 빨간 글씨로 다음 안내까지 유지, 진행 중(…)은 끝날 때까지, 그 외 완료 안내는 4초 뒤 사라진다.
+     */
     private void say(String s) {
+        h.removeCallbacks(hideMsg);
+        if (s == null || s.isEmpty()) { msg.setText(""); msg.setVisibility(View.GONE); return; }
+        boolean err = isError(s), busyMsg = s.endsWith("…");
         msg.setText(s);
-        if (s != null && !s.isEmpty()) L.d("안내: " + s);
+        msg.setTextColor(err ? 0xFFE5484D : cSub);
+        msg.setVisibility(View.VISIBLE);
+        if (!err && !busyMsg) h.postDelayed(hideMsg, 4000);
+        L.d("안내: " + s);
     }
 
     // ───────── 로그 ─────────
@@ -754,7 +773,7 @@ public class MainActivity extends Activity {
                     String n = res.get(keys.get(i));
                     labels[i] = (n == null || n.isEmpty() ? "" : n + "\n") + keys.get(i);
                 }
-                msg.setText("");
+                say("");
                 new AlertDialog.Builder(this).setTitle("기기 선택")
                         .setItems(labels, (d, w) -> saveDev(keys.get(w), res.get(keys.get(w))))
                         .setNegativeButton("취소", null).show();
