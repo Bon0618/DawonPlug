@@ -380,6 +380,11 @@ public class MainActivity extends Activity {
             if (webSess == null || webSess.wsSuffix == null)
                 webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
             final Api.WebSession ws = webSess;
+            // 한 번 바로 닫힌 뒤에는 접속 조합을 시험해 본다 (세션당 한 번).
+            if (ws != null && ws.wsSuffix != null && wsFails >= 1 && !ws.probed) {
+                ws.probed = true;
+                Live.probe(ws, id);
+            }
             runOnUiThread(() -> {
                 wsConnecting = false;
                 if (!running) return;
@@ -404,8 +409,8 @@ public class MainActivity extends Activity {
 
     private void scheduleWsRetry() {
         wsFails++;
-        // 두 번 연속 실패하면 웹 로그인부터 다시 한다.
-        if (wsFails >= 2) webSess = null;
+        // 세 번 연속 실패하면 웹 로그인부터 다시 한다.
+        if (wsFails >= 3) webSess = null;
         int[] waits = {5, 15, 30, 60, 120};
         int sec = waits[Math.min(wsFails - 1, waits.length - 1)];
         L.d("웹소켓 " + sec + "초 뒤 다시 시도");

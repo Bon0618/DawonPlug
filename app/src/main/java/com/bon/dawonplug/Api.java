@@ -191,6 +191,9 @@ final class Api {
         String wsSuffix;
         /** 제품 목록 페이지에 서버가 넣어 둔 그대로의 웹소켓 첫 메시지와 주소 (있으면 이것을 쓴다). */
         String wsMessage, wsUri;
+        /** 웹소켓 Origin (시험으로 통과한 값을 기억). */
+        String origin = "https://dawonai.com";
+        boolean probed;
 
         /** 웹소켓 요청에 붙일 쿠키 (브라우저처럼). */
         String cookieHeader() {
@@ -238,6 +241,10 @@ final class Api {
                 if (pageId.indexOf('/') > 2) L.addSecret(pageId.substring(0, pageId.indexOf('/')));
                 ws.wsMessage = mm.group(1) + pageId + ws.wsSuffix + mm.group(3);
                 L.d("페이지 아이디와 저장된 아이디: " + (pageId.equals(id) ? "같음" : "다름"));
+                int semi = 0;
+                for (char ch : ws.wsSuffix.toCharArray()) if (ch == ';') semi++;
+                L.d("첫 메시지 구성 길이: 앞 " + mm.group(1).length() + " + 아이디 " + pageId.length() + " + 인증 " + ws.wsSuffix.length()
+                        + "(; " + semi + "개) + 뒤 " + mm.group(3).length());
             } else L.d("페이지에서 웹소켓 메시지를 찾지 못함");
             Matcher mu = WS_URI.matcher(page);
             if (mu.find()) ws.wsUri = mu.group(1);
