@@ -113,6 +113,11 @@ final class Api {
                 String k = it.next();
                 Object v = j.opt(k);
                 if (keys.indexOf(k + " ") < 0) keys.append(k).append(' ');
+                // 전력량 형식을 알아내기 위해 info 문자열(기기 측정값)만 보여준다. 이름·계정 값은 제외.
+                if ("info".equals(k) && v instanceof String) {
+                    String iv = (String) v;
+                    bools.append("info=\"").append(iv.length() > 160 ? iv.substring(0, 160) + "…" : iv).append("\"  ");
+                }
                 boolean isBool = v instanceof Boolean || "true".equals(v) || "false".equals(v);
                 if (isBool) {
                     bools.append(path).append(k).append('=').append(v).append("  ");
