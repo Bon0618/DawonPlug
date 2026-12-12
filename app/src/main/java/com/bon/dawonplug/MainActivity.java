@@ -206,11 +206,19 @@ public class MainActivity extends Activity {
                 if (!"0".equals(r1[0]) || !r1[1].contains("uid=0")) {
                     result = "루트가 거부됐어요 (코드 " + r1[0] + "). KernelSU에서 이 앱에 루트를 허용하고, 임시 루트가 켜져 있는지 확인하세요";
                 } else {
-                    String[] r2 = su("cat /data/data/com.dawon.aipm/shared_prefs/heritPreference.xml");
-                    if (!"0".equals(r2[0])) {
-                        String[] r3 = su("ls /data/data | grep -i dawon");
-                        result = "AIPM 저장소를 읽지 못했어요 (" + firstLine(r2[2]) + ")\n설치된 dawon 앱: "
-                                + (r3[1].trim().isEmpty() ? "없음" : r3[1].trim().replace('\n', ' '));
+                    // 패키지 이름을 가정하지 않고, heritPreference.xml 을 가진 앱을 찾는다 (다른 사용자 영역 포함)
+                    String[] f = su("ls /data/user/*/*/shared_prefs/heritPreference.xml /data/data/*/shared_prefs/heritPreference.xml 2>/dev/null");
+                    String path = "";
+                    for (String line : f[1].split("\\n")) {
+                        line = line.trim();
+                        if (line.isEmpty() || line.contains("com.bon.dawonplug")) continue;
+                        if (path.isEmpty() || line.startsWith("/data/user/0/") || line.startsWith("/data/data/")) path = line;
+                    }
+                    String[] r2 = path.isEmpty() ? new String[]{"1", "", ""} : su("cat " + path);
+                    if (path.isEmpty() || !"0".equals(r2[0])) {
+                        String[] r3 = su("pm list packages --user all 2>/dev/null | grep -iE 'aipm|dawon|herit|scentec|powermanager'");
+                        result = "AIPM 저장소(heritPreference.xml)를 찾지 못했어요\n관련 패키지: "
+                                + (r3[1].trim().isEmpty() ? "없음" : r3[1].trim().replace("package:", "").replace('\n', ' '));
                     } else {
                         String xml = r2[1];
                         String id = pick(xml, "sId");
