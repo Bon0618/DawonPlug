@@ -1,6 +1,8 @@
 package com.bon.dawonplug;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -52,6 +54,7 @@ public class MainActivity extends Activity {
         root.addView(state);
 
         msg = new TextView(this);
+        msg.setTextIsSelectable(true);
         msg.setGravity(Gravity.CENTER);
         msg.setPadding(0, 0, 0, dp(16));
         root.addView(msg);
@@ -99,8 +102,10 @@ public class MainActivity extends Activity {
         });
         root.addView(login);
         root.addView(btn("AIPM 앱에서 로그인 값 가져오기 (루트)", v -> importFromAipm()));
+        root.addView(btn("화면 메시지 복사", v -> copyLog()));
 
         dbg = new TextView(this);
+        dbg.setTextIsSelectable(true);
         dbg.setTextSize(11);
         dbg.setPadding(0, dp(16), 0, 0);
         root.addView(dbg);
@@ -126,6 +131,14 @@ public class MainActivity extends Activity {
     }
 
     private void say(String s) { msg.setText(s); }
+
+    /** 화면에 보이는 안내 메시지와 디버그 줄(키 이름, true/false 값, 오류 문구)만 복사한다. 로그인 값은 들어 있지 않다. */
+    private void copyLog() {
+        String t = (msg.getText() + "\n" + dbg.getText()).trim();
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("log", t));
+        android.widget.Toast.makeText(this, t.isEmpty() ? "복사할 내용이 없어요" : "복사했어요", android.widget.Toast.LENGTH_SHORT).show();
+    }
 
     private boolean ready() {
         if (!Prefs.loggedIn(this)) { say("먼저 로그인하세요"); return false; }
