@@ -142,7 +142,8 @@ final class WebCompare {
             public void onPageFinished(WebView v, String url) {
                 L.d("원본 화면 로드 완료: " + url.replace("https://dawonai.com", "").replaceAll("\\?.*$", ""));
                 // AIPM 과 같은 방식: 로그인 화면이 열리면 저장된 로그인 값을 setUserInfo 로 넘긴다.
-                if (url.contains("/login/login.opi") && !loginSent) {
+                // AIPM(WebIoTActivity.onPageFinished)과 같은 조건: 주소에 "/login/login.opi?lang" 이 있을 때만.
+                if (url.contains("/login/login.opi?lang") && !loginSent) {
                     loginSent = true;
                     String js = "setUserInfo(" + org.json.JSONObject.quote(login[0]) + "," + org.json.JSONObject.quote(login[1]) + ","
                             + org.json.JSONObject.quote(login[2]) + "," + org.json.JSONObject.quote(login[3]) + "," + org.json.JSONObject.quote(login[4]) + ");";

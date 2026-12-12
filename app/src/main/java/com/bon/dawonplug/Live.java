@@ -106,50 +106,6 @@ final class Live {
         });
     }
 
-    /**
-     * 서버가 바로 닫을 때, 브라우저와 다를 수 있는 부분(Origin·쿠키·웹뷰 식별 문구)을 바꿔 가며 짧게 접속해 본다.
-     * 작업 스레드에서 호출. 통과한 조합을 sess 에 기억한다. 메시지 원문은 기록하지 않는다.
-     */
-    static boolean probe(Api.WebSession sess) {
-        String wvUa = "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36";
-        Object[][] cases = {
-                {"https://dawonai.com", false, false}, {"https://dawonai.com", true, true},
-                {"https://dwapi.dawonai.com:18443", true, false}, {"https://dwapi.dawonai.com:18443", true, true},
-                {"https://dwapi.dawonai.com:18443", false, true}, {null, false, true},
-        };
-        for (Object[] c : cases) {
-            final String o = (String) c[0];
-            final boolean cookie = (Boolean) c[1], wv = (Boolean) c[2];
-            final int[] got = {0};
-            final String[] end = {"응답 없음(유지됨)"};
-            final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-            final long t0 = System.currentTimeMillis();
-            Request.Builder rb = new Request.Builder().url(sess.wsUri != null ? sess.wsUri : URL)
-                    .header("User-Agent", wv ? wvUa : "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
-            if (o != null) rb.header("Origin", o);
-            if (wv) rb.header("X-Requested-With", "com.dawon.aipm");
-            String ck = sess.cookieHeader();
-            if (cookie && !ck.isEmpty()) rb.header("Cookie", ck);
-            WebSocket w = CLIENT.newWebSocket(rb.build(), new WebSocketListener() {
-                @Override public void onOpen(WebSocket ws, Response r) { ws.send(sess.wsMessage); }
-                @Override public void onMessage(WebSocket ws, String t) { got[0]++; end[0] = "메시지 받음"; done.countDown(); }
-                @Override public void onClosing(WebSocket ws, int code, String r) { end[0] = "닫힘 " + code + " (" + (System.currentTimeMillis() - t0) + "ms)"; done.countDown(); }
-                @Override public void onFailure(WebSocket ws, Throwable t, Response r) { end[0] = "실패 " + t.getClass().getSimpleName() + (r != null ? " " + r.code() : ""); done.countDown(); }
-            });
-            try { done.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
-            w.close(1000, null);
-            L.d("시험 Origin=" + (o == null ? "없음" : o.replace("https://", "")) + " 쿠키=" + (cookie ? "O" : "X") + " 웹뷰=" + (wv ? "O" : "X") + " → " + end[0]);
-            if (!end[0].startsWith("닫힘") && !end[0].startsWith("실패")) {
-                sess.origin = o;
-                sess.sendCookie = cookie;
-                sess.webviewUa = wv;
-                L.d("통과 조합 사용");
-                return true;
-            }
-        }
-        return false;
-    }
-
     void close() {
         if (ws != null) {
             ws.close(1000, null);
