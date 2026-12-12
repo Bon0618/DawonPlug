@@ -9,16 +9,10 @@ import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
-import java.io.ByteArrayInputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 
 /**
  * 원본 비교: AIPM 앱처럼 웹뷰로 원본 제품 목록 화면을 그대로 실행하고,
@@ -26,26 +20,6 @@ import java.nio.charset.StandardCharsets;
  * 메시지 원문과 계정 값은 기록하지 않는다.
  */
 final class WebCompare {
-    private static final String PAGE = "https://dawonai.com/iot2/product/productList.opi";
-
-    /** 원본 화면의 WebSocket 을 감싸서 기록하는 코드. 화면의 다른 스크립트보다 먼저 실행된다. */
-    private static final String HOOK = "<script>(function(){"
-            + "var O=window.WebSocket;var n=0;"
-            + "function keys(t){try{var j=JSON.parse(t);return Object.keys(j).join(' ');}catch(e){return '(JSON 아님)';}}"
-            + "window.WebSocket=function(u,p){n++;var id=n;var t0=Date.now();"
-            + "DP.log('원본 웹소켓#'+id+' 생성 '+(u||'').replace(/\\?.*$/,''));"
-            + "var w=p?new O(u,p):new O(u);"
-            + "w.addEventListener('open',function(){DP.log('원본#'+id+' 연결됨 +'+(Date.now()-t0)+'ms');});"
-            + "var s=w.send.bind(w);w.send=function(d){var x=String(d);"
-            + "DP.log('원본#'+id+' 보냄 '+x.length+'자, ;'+(x.split(';').length-1)+'개, 앞 '+x.split(';')[0]+', 끝 '+x.split(';').slice(-2).join(';'));return s(d);};"
-            + "var m=0;w.addEventListener('message',function(e){m++;if(m<=5)DP.log('원본#'+id+' 받음 '+String(e.data).length+'자 키: '+keys(e.data));"
-            + "if(m==20)DP.log('원본#'+id+' 받음 20개 이상');try{var j=JSON.parse(e.data);if(j.value_watt!==undefined)DP.val(j.device_id||'',String(j.value_watt),String(j.value_watth));}catch(x){}});"
-            + "w.addEventListener('close',function(e){DP.log('원본#'+id+' 닫힘 '+e.code+' +'+(Date.now()-t0)+'ms, 받은 '+m+'개');});"
-            + "w.addEventListener('error',function(){DP.log('원본#'+id+' 오류');});"
-            + "return w;};window.WebSocket.prototype=O.prototype;"
-            + "window.WebSocket.CONNECTING=0;window.WebSocket.OPEN=1;window.WebSocket.CLOSING=2;window.WebSocket.CLOSED=3;"
-            + "})();</script>";
-
     interface Done { void finished(String summary); }
 
     private final Activity act;
@@ -111,36 +85,9 @@ final class WebCompare {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override
-            public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                String u = r.getUrl().toString();
-                if (!u.startsWith(PAGE)) return null;
-                // 원본 제품 목록 화면만 직접 받아, 맨 앞에 기록용 코드를 끼워 넣는다 (나머지는 그대로).
-                try {
-                    HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
-                    String ck = CookieManager.getInstance().getCookie("https://dawonai.com");
-                    if (ck != null) c.setRequestProperty("Cookie", ck);
-                    c.setRequestProperty("User-Agent", ua);
-                    c.setInstanceFollowRedirects(false);
-                    if (c.getResponseCode() != 200) { L.d("원본 화면 응답 " + c.getResponseCode() + " (그대로 진행)"); return null; }
-                    java.io.InputStream is = c.getInputStream();
-                    java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                    byte[] b = new byte[8192];
-                    int n;
-                    while ((n = is.read(b)) > 0) bo.write(b, 0, n);
-                    String html = bo.toString("UTF-8");
-                    int at = html.indexOf("<head>");
-                    html = at >= 0 ? html.substring(0, at + 6) + HOOK + html.substring(at + 6) : HOOK + html;
-                    L.d("원본 화면 받음 (" + c.getResponseCode() + "), 기록 코드 삽입");
-                    return new WebResourceResponse("text/html", "UTF-8", new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
-                } catch (Exception e) {
-                    L.d("원본 화면 받기 실패 " + e.getClass().getSimpleName());
-                    return null;
-                }
-            }
-
-            @Override
             public void onPageFinished(WebView v, String url) {
                 L.d("원본 화면 로드 완료: " + url.replace("https://dawonai.com", "").replaceAll("\\?.*$", ""));
+                if (url.contains("/product/productList.opi")) attachWatch(v, 0);
                 // AIPM 과 같은 방식: 로그인 화면이 열리면 저장된 로그인 값을 setUserInfo 로 넘긴다.
                 // AIPM(WebIoTActivity.onPageFinished)과 같은 조건: 주소에 "/login/login.opi?lang" 이 있을 때만.
                 if (url.contains("/login/login.opi?lang") && !loginSent) {
@@ -160,6 +107,35 @@ final class WebCompare {
             stop(host);
             done.finished("원본이 받은 값 " + vals + "개");
         }, seconds * 1000L);
+    }
+
+    /** 원본 화면이 열린 뒤, 그 화면의 웹소켓과 메시지 처리 함수에 감시를 붙인다 (원본 코드는 건드리지 않음). */
+    private static final String WATCH = "(function(){"
+            + "if(window.__dp){return 'already';}"
+            + "var w=window.websocket;"
+            + "if(!w){return 'none';}"
+            + "window.__dp=1;"
+            + "DP.log('원본 웹소켓 발견: 상태 '+['연결 중','열림','닫는 중','닫힘'][w.readyState]+', 주소 '+String(w.url).replace(/\\?.*$/,''));"
+            + "var cnt=0;"
+            + "function keys(t){try{return Object.keys(JSON.parse(t)).join(' ');}catch(e){return '(JSON 아님)';}}"
+            + "if(typeof window.onMessage==='function'){var om=window.onMessage;window.onMessage=function(e){cnt++;"
+            + "if(cnt<=5)DP.log('원본 받음 '+String(e.data).length+'자 키: '+keys(e.data));"
+            + "try{var j=JSON.parse(e.data);if(j.value_watt!==undefined)DP.val(j.device_id||'',String(j.value_watt),String(j.value_watth));}catch(x){}"
+            + "return om.apply(this,arguments);};}"
+            + "w.addEventListener('close',function(e){DP.log('원본 웹소켓 닫힘 '+e.code+', 받은 '+cnt+'개');});"
+            + "var O=window.WebSocket;window.WebSocket=function(u,p){DP.log('원본이 웹소켓을 새로 만듦');var x=p?new O(u,p):new O(u);"
+            + "x.addEventListener('close',function(e){DP.log('원본 새 웹소켓 닫힘 '+e.code);});return x;};window.WebSocket.prototype=O.prototype;"
+            + "setInterval(function(){var s=window.websocket?window.websocket.readyState:-1;if(s!==window.__dps){window.__dps=s;DP.log('원본 웹소켓 상태 변화: '+s+', 받은 '+cnt+'개');}},1000);"
+            + "return 'ok';})()";
+
+    private void attachWatch(WebView v, int tries) {
+        if (web == null) return;
+        v.evaluateJavascript(WATCH, r -> {
+            if (r != null && r.contains("none") && tries < 10) {
+                if (tries == 0) L.d("원본 웹소켓 아직 없음, 기다림");
+                new Handler(Looper.getMainLooper()).postDelayed(() -> attachWatch(v, tries + 1), 1000);
+            } else if (r != null && r.contains("none")) L.d("원본 화면에 웹소켓이 만들어지지 않음");
+        });
     }
 
     void stop(ViewGroup host) {
