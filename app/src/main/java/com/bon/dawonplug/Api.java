@@ -200,10 +200,29 @@ final class Api {
             Matcher m = DEV_ID.matcher(page);
             while (m.find()) out.add(m.group());
             L.d("제품 목록 페이지 " + page.length() + "자, 기기 " + out.size() + "개");
+            if (out.isEmpty()) logEndpoints(page);
         } catch (Exception e) {
             L.d("웹 기기 목록 실패 " + e.getClass().getSimpleName());
         }
         return out;
+    }
+
+    private static final Pattern EP = Pattern.compile("(?:url\\s*:\\s*['\"]|['\"])(/iot2/[A-Za-z0-9_/\\-]+\\.opi)");
+    private static final Pattern EP_FN = Pattern.compile("url\\s*:\\s*['\"]([^'\"]{1,80})['\"][^}]{0,300}?data\\s*:\\s*\\{([^}]{0,200})\\}");
+
+    /** 페이지가 부르는 서버 주소와 요청 항목 이름만 로그에 남긴다 (값은 남기지 않음). */
+    private static void logEndpoints(String page) {
+        LinkedHashSet<String> eps = new LinkedHashSet<>();
+        Matcher m = EP.matcher(page);
+        while (m.find()) eps.add(m.group(1));
+        L.d("페이지 주소 " + eps.size() + "개: " + String.join(" ", eps));
+        Matcher f = EP_FN.matcher(page);
+        int n = 0;
+        while (f.find() && n < 30) {
+            String keys = f.group(2).replaceAll("\\s+", " ").replaceAll(":\\s*[^,]+", "");
+            L.d("요청 " + f.group(1) + " {" + keys.trim() + "}");
+            n++;
+        }
     }
 
     private static String enc(String s) throws Exception { return URLEncoder.encode(s == null ? "" : s, "UTF-8"); }

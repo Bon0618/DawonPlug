@@ -16,7 +16,7 @@ final class L {
 
     static synchronized void d(String s) {
         if (s == null) return;
-        if (s.length() > 300) s = s.substring(0, 300) + "…";
+        if (s.length() > 1500) s = s.substring(0, 1500) + "…";
         Q.addLast(F.format(new Date()) + " " + s);
         while (Q.size() > MAX) Q.removeFirst();
     }
