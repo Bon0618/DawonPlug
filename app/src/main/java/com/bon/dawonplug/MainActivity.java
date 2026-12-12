@@ -372,7 +372,8 @@ public class MainActivity extends Activity {
             try {
                 String base = "https://dawonai.com";
                 java.util.ArrayList<String> pages = new java.util.ArrayList<>();
-                pages.add(base + "/login/loginRelay.opi");
+                pages.add(base + "/iot2/login/loginRelay.opi");
+                pages.add(base + "/iot2");
                 java.util.regex.Pattern key = java.util.regex.Pattern.compile("(?i)google|oauth|redirect|client_?id|AndroidApp|sso|token|scope|response_type|state=|location\\.href");
                 java.util.HashSet<String> seen = new java.util.HashSet<>();
                 int lines = 0;
@@ -384,10 +385,7 @@ public class MainActivity extends Activity {
                     out.append("[").append(u.replace(base, "")).append("] ").append(body.length()).append("자\n");
                     java.util.regex.Matcher m = java.util.regex.Pattern.compile("<script[^>]+src=[\"']([^\"']+)[\"']").matcher(body);
                     while (m.find()) {
-                        String src = m.group(1);
-                        if (src.startsWith("//")) src = "https:" + src;
-                        else if (src.startsWith("/")) src = base + src;
-                        else if (!src.startsWith("http")) src = base + "/login/" + src;
+                        String src = new java.net.URL(new java.net.URL(u), m.group(1)).toString();
                         if (src.startsWith(base) && !src.contains("jquery") && !src.contains("bootstrap")) pages.add(src);
                     }
                     if (body.length() < 4000) { out.append(body.replaceAll("\\s+", " ")).append("\n"); continue; }
