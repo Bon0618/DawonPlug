@@ -16,7 +16,6 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import java.io.ByteArrayInputStream;
-import java.net.HttpCookie;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -50,19 +49,24 @@ final class WebCompare {
     interface Done { void finished(String summary); }
 
     private final Activity act;
-    private final Api.WebSession sess;
-    private final String myDev;
+    private final String myDev, term;
+    private final String[] login; // id, auth, email, name, site (웹뷰 안에서만 사용, 기록하지 않음)
     private WebView web;
     private int vals;
+    private boolean loginSent;
+    private String ua;
 
-    WebCompare(Activity a, Api.WebSession s, String dev) { act = a; sess = s; myDev = dev; }
+    WebCompare(Activity a, String dev, String term, String[] login) { act = a; myDev = dev; this.term = term; this.login = login; }
 
     /** 앱 기능에서 쓰는 AIPM 브리지 흉내 (화면이 멈추지 않도록 기본값만 돌려준다). */
     @SuppressWarnings("unused")
     final class Bridge {
         @JavascriptInterface public String get_locale() { return "ko"; }
         @JavascriptInterface public String get_server_env() { return "PROD"; }
-        @JavascriptInterface public String get_terminal_id() { return ""; }
+        @JavascriptInterface public String get_app_version() { return "1.2.3491"; }
+        @JavascriptInterface public String getAppVersion() { return "1.2.3491"; }
+        @JavascriptInterface public String get_terminal_id() { return term == null ? "" : term; }
+        @JavascriptInterface public String get_terminal_name() { return android.os.Build.MODEL; }
         @JavascriptInterface public String get_fcm_token() { return ""; }
         @JavascriptInterface public String getWidgetDevice() { return ""; }
         @JavascriptInterface public void setWidgetDevice(String s) { }
@@ -86,14 +90,10 @@ final class WebCompare {
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     void run(ViewGroup host, int seconds, Done done) {
-        CookieManager cm = CookieManager.getInstance();
-        cm.setAcceptCookie(true);
-        for (HttpCookie h : sess.cm.getCookieStore().getCookies())
-            cm.setCookie("https://dawonai.com", h.getName() + "=" + h.getValue() + "; path=/");
-        cm.flush();
-
+        CookieManager.getInstance().setAcceptCookie(true);
         web = new WebView(act);
         WebSettings st = web.getSettings();
+        ua = st.getUserAgentString();
         st.setJavaScriptEnabled(true);
         st.setDomStorageEnabled(true);
         web.addJavascriptInterface(new Bridge(), "AndroidApp");
@@ -116,7 +116,9 @@ final class WebCompare {
                     HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection();
                     String ck = CookieManager.getInstance().getCookie("https://dawonai.com");
                     if (ck != null) c.setRequestProperty("Cookie", ck);
-                    c.setRequestProperty("User-Agent", v.getSettings().getUserAgentString());
+                    c.setRequestProperty("User-Agent", ua);
+                    c.setInstanceFollowRedirects(false);
+                    if (c.getResponseCode() != 200) { L.d("원본 화면 응답 " + c.getResponseCode() + " (그대로 진행)"); return null; }
                     java.io.InputStream is = c.getInputStream();
                     java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
                     byte[] b = new byte[8192];
@@ -136,6 +138,14 @@ final class WebCompare {
             @Override
             public void onPageFinished(WebView v, String url) {
                 L.d("원본 화면 로드 완료: " + url.replace("https://dawonai.com", "").replaceAll("\\?.*$", ""));
+                // AIPM 과 같은 방식: 로그인 화면이 열리면 저장된 로그인 값을 setUserInfo 로 넘긴다.
+                if (url.contains("/login/login.opi") && !loginSent) {
+                    loginSent = true;
+                    String js = "setUserInfo(" + org.json.JSONObject.quote(login[0]) + "," + org.json.JSONObject.quote(login[1]) + ","
+                            + org.json.JSONObject.quote(login[2]) + "," + org.json.JSONObject.quote(login[3]) + "," + org.json.JSONObject.quote(login[4]) + ");";
+                    v.evaluateJavascript(js, null);
+                    L.d("원본 로그인 화면에 로그인 값 전달 (AIPM 방식)");
+                }
             }
         });
         host.addView(web, new ViewGroup.LayoutParams(1, 1));

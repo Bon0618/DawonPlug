@@ -544,20 +544,12 @@ public class MainActivity extends Activity {
         h.removeCallbacks(wsRetry);
         live.close();
         say("원본 비교 중… 40초 동안 앱을 화면에 띄워 두세요");
-        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth");
-        final String term = term();
-        BG.execute(() -> {
-            if (webSess == null || webSess.wsSuffix == null)
-                webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
-            final Api.WebSession ws = webSess;
-            runOnUiThread(() -> {
-                if (ws == null) { comparing = false; say("웹 로그인 실패로 비교하지 못했어요"); return; }
-                new WebCompare(this, ws, Prefs.get(this, "dev")).run(rootView, 40, summary -> {
-                    comparing = false;
-                    say("원본 비교 완료 — \"로그 복사\"를 눌러 보내 주세요");
-                    toast("원본 비교 완료");
-                });
-            });
+        String[] lg = {Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site")};
+        new WebCompare(this, Prefs.get(this, "dev"), term(), lg).run(rootView, 40, summary -> {
+            comparing = false;
+            say("원본 비교 완료 — \"로그 복사\"를 눌러 보내 주세요");
+            toast("원본 비교 완료");
+            startLive();
         });
     }
 
