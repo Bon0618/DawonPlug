@@ -1,0 +1,46 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Build (release if signing secrets exist, otherwise debug)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.p12
+            gradle :app:assembleRelease
+            echo "APK_DIR=app/build/outputs/apk/release" >> "$GITHUB_ENV"
+          else
+            echo "::warning::서명 시크릿이 없어 debug 빌드로 만듭니다 (빌드마다 서명이 달라 덮어쓰기 설치가 안 될 수 있어요)"
+            gradle :app:assembleDebug
+            echo "APK_DIR=app/build/outputs/apk/debug" >> "$GITHUB_ENV"
+          fi
+      - name: Remove signing key
+        if: always()
+        run: rm -f app/release.p12
+      - name: Publish APK to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -n 1)
+          APK=$(find "$APK_DIR" -name "*.apk" | head -n 1)
+          NAME="DawonPlug_v${VER}.apk"
+          cp "$APK" "$NAME"
+          gh release delete "v${VER}" --yes --cleanup-tag || true
+          gh release create "v${VER}" "$NAME" --title "다원 플러그 v${VER}" --notes "빌드 #${{ github.run_number }}" --target "${{ github.sha }}" --latest

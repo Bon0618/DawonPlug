@@ -1,0 +1,130 @@
+package com.bon.dawonplug;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
+
+/** 다원 클라우드 API (AIPM 앱 위젯이 쓰는 것과 같은 요청). 요청·응답 원문은 어디에도 기록하지 않는다. */
+final class Api {
+    static final String BASE = "https://dwapi.dawonai.com:18443";
+
+    static final class Res {
+        int code = -1;
+        String body = "";
+        String err = "";
+        boolean ok() { return code >= 200 && code < 300; }
+    }
+
+    private static Res post(String path, JSONObject json) {
+        Res r = new Res();
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(BASE + path).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setRequestProperty("X-HIT-Version", "1.0");
+            byte[] data = json.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = c.getOutputStream()) { os.write(data); }
+            r.code = c.getResponseCode();
+            InputStream is = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (is != null) {
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+                r.body = bo.toString("UTF-8");
+            }
+        } catch (Exception e) {
+            r.err = e.getClass().getSimpleName();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return r;
+    }
+
+    private static JSONObject account(String id, String auth) throws Exception {
+        return new JSONObject().put("user_id", id).put("sso_token", auth);
+    }
+
+    /** 켜기/끄기. AIPM 위젯의 toggleOnOff 와 같은 본문. */
+    static Res setPower(String id, String auth, String dev, boolean on) {
+        try {
+            JSONObject item = new JSONObject().put("n", "/100/0/31").put("sv", on ? "true" : "false");
+            JSONObject msg = new JSONObject().put("e", new JSONArray().put(item)).put("o", "e");
+            JSONObject d = new JSONObject().put("device_id", dev).put("msg", msg);
+            JSONObject root = new JSONObject()
+                    .put("account", account(id, auth))
+                    .put("devices", new JSONArray().put(d));
+            return post("/api/v1/devices/control/set?target=mqtt", root);
+        } catch (Exception e) {
+            Res r = new Res();
+            r.err = e.getClass().getSimpleName();
+            return r;
+        }
+    }
+
+    /** 상태 조회. AIPM 위젯의 widget/get 요청과 같은 형식. */
+    static Res status(String id, String auth, String dev) {
+        try {
+            JSONObject root = new JSONObject()
+                    .put("account", account(id, auth))
+                    .put("devices", dev);
+            return post("/api/v1/devices/widget/get", root);
+        } catch (Exception e) {
+            Res r = new Res();
+            r.err = e.getClass().getSimpleName();
+            return r;
+        }
+    }
+
+    /**
+     * 응답에서 값은 숨기고 구조만 요약한다: 키 이름과 true/false 값만 보여준다.
+     * (이름, 이메일, 토큰 같은 문자열 값은 절대 포함하지 않는다.)
+     */
+    static String summarize(String body, StringBuilder powerGuess) {
+        try {
+            Object root = new org.json.JSONTokener(body).nextValue();
+            StringBuilder keys = new StringBuilder();
+            StringBuilder bools = new StringBuilder();
+            walk(root, "", keys, bools, powerGuess, 0);
+            String k = keys.length() > 400 ? keys.substring(0, 400) + "…" : keys.toString();
+            return "키: " + k + (bools.length() > 0 ? "\n값: " + bools : "");
+        } catch (Exception e) {
+            return "응답을 해석하지 못했어요";
+        }
+    }
+
+    private static void walk(Object o, String path, StringBuilder keys, StringBuilder bools, StringBuilder power, int depth) {
+        if (depth > 6) return;
+        if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            Iterator<String> it = j.keys();
+            while (it.hasNext()) {
+                String k = it.next();
+                Object v = j.opt(k);
+                if (keys.indexOf(k + " ") < 0) keys.append(k).append(' ');
+                boolean isBool = v instanceof Boolean || "true".equals(v) || "false".equals(v);
+                if (isBool) {
+                    bools.append(path).append(k).append('=').append(v).append("  ");
+                    String lk = k.toLowerCase();
+                    if (power.length() == 0 && (lk.contains("power") || lk.equals("sv") || lk.equals("onoff") || lk.equals("on")))
+                        power.append(String.valueOf(v));
+                }
+                walk(v, path + k + ".", keys, bools, power, depth + 1);
+            }
+        } else if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = 0; i < a.length() && i < 5; i++) walk(a.opt(i), path, keys, bools, power, depth + 1);
+        }
+    }
+}
