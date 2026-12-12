@@ -25,6 +25,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -46,7 +47,10 @@ public class MainActivity extends Activity {
     private static final String[] THEMES = {"sys", "light", "dark"};
     private static final String[] THEME_NAMES = {"시스템", "라이트", "다크"};
 
-    private TextView state, watt, temp, energy, upd, msg, loginState, devName;
+    private TextView state, watt, temp, energy, upd, msg, loginState, devName, chartDivLabel;
+    private Switch powerSw, divSw;
+    /** 서버 값으로 스위치를 맞출 때는 켜기/끄기 요청을 보내지 않는다. */
+    private boolean syncingPower;
     private EditText dev;
     private final TextView[] themeBtn = new TextView[3];
     private int cBg, cCard, cText, cSub, cFill;
@@ -67,9 +71,8 @@ public class MainActivity extends Activity {
     private ChartView chart;
     private android.widget.HorizontalScrollView chartScroll;
     private TextView chartUnit, chartEmpty;
-    private final TextView[] divBtn = new TextView[2], tgtBtn = new TextView[4];
-    private static final String[] DIVS = {"POWER", "FEE"}, DIV_NAMES = {"전력", "요금"};
-    private static final String[] TGTS = {"hour", "day", "month", "year"}, TGT_NAMES = {"Hour", "Day", "Month", "Year"};
+    private final TextView[] tgtBtn = new TextView[4];
+    private static final String[] TGTS = {"hour", "day", "month", "year"};
     private String chartDiv = "POWER", chartTgt = "hour";
     private boolean chartLoading;
 
@@ -129,6 +132,27 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    /** 제목 줄 오른쪽에 표시 여부 스위치가 있는 카드. 상태는 저장된다. 본문 레이아웃을 돌려준다. */
+    private LinearLayout foldCard(LinearLayout root, String title, String key, boolean defShow) {
+        LinearLayout c = card(root, null);
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(tv(title, 17, cText, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        String pk = "show_" + key;
+        boolean show = Prefs.get(this, pk).isEmpty() ? defShow : "1".equals(Prefs.get(this, pk));
+        sw.setChecked(show);
+        head.addView(sw);
+        c.addView(head);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(0, dp(10), 0, 0);
+        body.setVisibility(show ? View.VISIBLE : View.GONE);
+        c.addView(body);
+        sw.setOnCheckedChangeListener((b, v) -> { Prefs.put(this, pk, v ? "1" : "0"); body.setVisibility(v ? View.VISIBLE : View.GONE); });
+        return body;
+    }
+
     private TextView caption(String t) {
         TextView v = tv(t, 13, cSub, false);
         v.setPadding(0, dp(8), 0, dp(6));
@@ -167,65 +191,85 @@ public class MainActivity extends Activity {
         TextView title = tv("다원 플러그", 34, cText, true);
         title.setPadding(dp(8), dp(4), 0, dp(2));
         root.addView(title);
-        devName = tv("스마트 플러그 B540W", 14, cSub, false);
-        devName.setPadding(dp(8), 0, 0, dp(6));
-        root.addView(devName);
 
-        // 상태 카드
+        // 상태 카드: [기기 이름 · 상태 …… 전원 스위치] / [실시간 W …… 사용량·온도·수신 시각]
         LinearLayout c1 = card(root, null);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        state = tv("—", 18, cSub, true);
-        top.addView(state, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        upd = tv("", 12, cSub, false);
-        top.addView(upd);
+        LinearLayout nameCol = new LinearLayout(this);
+        nameCol.setOrientation(LinearLayout.VERTICAL);
+        devName = tv("스마트 플러그", 17, cText, true);
+        nameCol.addView(devName);
+        state = tv("—", 13, cSub, true);
+        state.setPadding(0, dp(3), 0, 0);
+        nameCol.addView(state);
+        top.addView(nameCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        powerSw = new Switch(this);
+        powerSw.setScaleX(1.25f);
+        powerSw.setScaleY(1.25f);
+        powerSw.setOnCheckedChangeListener((b0, v) -> { if (!syncingPower) power(v); });
+        top.addView(powerSw);
         c1.addView(top);
-        watt = tv("— W", 60, cText, false);
+        LinearLayout live2 = new LinearLayout(this);
+        live2.setGravity(Gravity.CENTER_VERTICAL);
+        live2.setPadding(0, dp(6), 0, 0);
+        watt = tv("— W", 52, cText, false);
         watt.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        watt.setPadding(0, dp(4), 0, dp(6));
-        c1.addView(watt);
-        LinearLayout sub2 = new LinearLayout(this);
-        temp = tv("내부온도  —", 14, cSub, false);
-        energy = tv("누적  —", 14, cSub, false);
+        live2.addView(watt, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setGravity(Gravity.END);
+        energy = tv("사용량  —", 14, cSub, false);
         energy.setGravity(Gravity.END);
-        sub2.addView(temp, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        sub2.addView(energy, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        c1.addView(sub2);
+        temp = tv("내부온도  —", 14, cSub, false);
+        temp.setGravity(Gravity.END);
+        temp.setPadding(0, dp(4), 0, 0);
+        upd = tv("", 12, cSub, false);
+        upd.setGravity(Gravity.END);
+        upd.setPadding(0, dp(4), 0, 0);
+        side.addView(energy);
+        side.addView(temp);
+        side.addView(upd);
+        live2.addView(side);
+        c1.addView(live2);
 
         msg = tv("", 13, cSub, false);
         msg.setTextIsSelectable(true);
         msg.setPadding(dp(8), dp(6), dp(8), 0);
         root.addView(msg);
 
-        // 제어
-        LinearLayout c2 = card(root, null);
-        LinearLayout row = new LinearLayout(this);
-        row.addView(pill("켜기", ACCENT, 0xFFFFFFFF, v -> power(true)), weight(4));
-        row.addView(pill("끄기", cFill, cText, v -> power(false)), weight(4));
-        c2.addView(row);
-
-
         // 사용량 그래프 (원본 상세 화면과 같은 구성: 요금/전력, Hour/Day/Month/Year)
-        LinearLayout cg = card(root, "사용량");
-        LinearLayout dr0 = new LinearLayout(this);
-        for (int i = 0; i < 2; i++) {
-            final String k = DIVS[i];
-            divBtn[i] = pill(DIV_NAMES[i], cFill, cText, v -> { chartDiv = k; paintChartTabs(); loadChart(); });
-            dr0.addView(divBtn[i], weight(3));
-        }
-        cg.addView(dr0);
+        LinearLayout cg = card(root, null);
+        LinearLayout gh = new LinearLayout(this);
+        gh.setGravity(Gravity.CENTER_VERTICAL);
+        gh.addView(tv("사용량", 17, cText, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        chartDivLabel = tv("전력", 14, cSub, true);
+        chartDivLabel.setPadding(0, 0, dp(6), 0);
+        gh.addView(chartDivLabel);
+        divSw = new Switch(this);
+        divSw.setChecked("FEE".equals(chartDiv));
+        divSw.setOnCheckedChangeListener((b0, v) -> { chartDiv = v ? "FEE" : "POWER"; paintChartTabs(); loadChart(); });
+        gh.addView(divSw);
+        cg.addView(gh);
         LinearLayout tr0 = new LinearLayout(this);
+        tr0.setGravity(Gravity.CENTER_VERTICAL);
+        String[] shortNames = {"시간", "일", "월", "년"};
         for (int i = 0; i < 4; i++) {
             final String k = TGTS[i];
-            tgtBtn[i] = pill(TGT_NAMES[i], cFill, cText, v -> { chartTgt = k; paintChartTabs(); loadChart(); });
-            tgtBtn[i].setTextSize(14);
-            tgtBtn[i].setMinHeight(dp(42));
-            tr0.addView(tgtBtn[i], weight(2));
+            tgtBtn[i] = pill(shortNames[i], cFill, cText, v -> { chartTgt = k; paintChartTabs(); loadChart(); });
+            tgtBtn[i].setTextSize(13);
+            tgtBtn[i].setMinHeight(dp(34));
+            tgtBtn[i].setMinWidth(dp(48));
+            tgtBtn[i].setPadding(dp(12), 0, dp(12), 0);
+            LinearLayout.LayoutParams lp0 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp0.rightMargin = dp(6);
+            tr0.addView(tgtBtn[i], lp0);
         }
-        cg.addView(tr0, mp(8));
-        chartUnit = tv("단위 : —", 13, cSub, false);
-        chartUnit.setPadding(0, dp(12), 0, dp(4));
-        cg.addView(chartUnit);
+        android.widget.Space sp0 = new android.widget.Space(this);
+        tr0.addView(sp0, new LinearLayout.LayoutParams(0, 1, 1f));
+        chartUnit = tv("단위 : —", 12, cSub, false);
+        tr0.addView(chartUnit);
+        cg.addView(tr0, mp(10));
         chart = new ChartView(this, ACCENT, cText, cSub, cFill, cCard);
         chartScroll = new android.widget.HorizontalScrollView(this);
         chartScroll.setHorizontalScrollBarEnabled(false);
@@ -238,7 +282,7 @@ public class MainActivity extends Activity {
         paintChartTabs();
 
         // 기기
-        LinearLayout c4 = card(root, "기기");
+        LinearLayout c4 = foldCard(root, "기기", "dev", Prefs.get(this, "dev").isEmpty());
         dev = new EditText(this);
         dev.setSingleLine(true);
         dev.setTextSize(15);
@@ -265,7 +309,7 @@ public class MainActivity extends Activity {
         c4.addView(inv, mp(6));
 
         // 로그인
-        LinearLayout c5 = card(root, "로그인");
+        LinearLayout c5 = foldCard(root, "로그인", "login", !Prefs.loggedIn(this));
         loginState = tv("", 14, cSub, false);
         c5.addView(loginState);
         c5.addView(pill("AIPM 앱에서 가져오기 (루트)", ACCENT, 0xFFFFFFFF, v -> importFromAipm()), mp(10));
@@ -284,7 +328,7 @@ public class MainActivity extends Activity {
         c5.addView(warn);
 
         // 화면
-        LinearLayout c6 = card(root, "테마");
+        LinearLayout c6 = foldCard(root, "테마", "theme", false);
         LinearLayout tr = new LinearLayout(this);
         for (int i = 0; i < 3; i++) {
             final String key = THEMES[i];
@@ -295,7 +339,7 @@ public class MainActivity extends Activity {
         paintThemeButtons();
 
         // 로그
-        LinearLayout c7 = card(root, "로그");
+        LinearLayout c7 = foldCard(root, "로그", "log", false);
         c7.addView(tv("문제가 생기면 로그를 복사해 보내 주세요. 아이디·토큰·이메일·이름은 기록하지 않아요.", 12, cSub, false));
         LinearLayout gr = new LinearLayout(this);
         gr.addView(pill("로그 복사", cFill, cText, v -> copyLog()), weight(4));
@@ -364,7 +408,7 @@ public class MainActivity extends Activity {
     private void updateLogin() {
         loginState.setText(Prefs.loggedIn(this) ? "로그인 값 있음" : "로그인 값 없음");
         String n = Prefs.get(this, "devname");
-        devName.setText(n.isEmpty() ? "스마트 플러그 B540W" : n);
+        devName.setText(n.isEmpty() ? "스마트 플러그" : n);
     }
 
     private void startLive() {
@@ -460,8 +504,7 @@ public class MainActivity extends Activity {
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
         if (p != null) {
             boolean on = "true".equalsIgnoreCase(p) || "1".equals(p) || "on".equalsIgnoreCase(p);
-            state.setText(on ? "켜짐" : "꺼짐");
-            state.setTextColor(on ? ACCENT : cSub);
+            setPowerUi(on);
         }
         upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 실시간");
         StringBuilder line = new StringBuilder("실시간");
@@ -515,8 +558,7 @@ public class MainActivity extends Activity {
         String w = v.watt, t = v.temp, e = v.energy, s = v.power;
         if (s != null) {
             boolean on = "true".equals(s);
-            state.setText(on ? "켜짐" : "꺼짐");
-            state.setTextColor(on ? ACCENT : cSub);
+            setPowerUi(on);
         }
         boolean wsFresh = System.currentTimeMillis() - lastWsWatt < 60000;
         if (w != null && !wsFresh) setWatt(w);
@@ -556,11 +598,7 @@ public class MainActivity extends Activity {
     // ───────── 사용량 그래프 ─────────
 
     private void paintChartTabs() {
-        for (int i = 0; i < 2; i++) {
-            boolean sel = DIVS[i].equals(chartDiv);
-            divBtn[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(sel ? ACCENT : cFill, 100), null));
-            divBtn[i].setTextColor(sel ? 0xFFFFFFFF : cText);
-        }
+        chartDivLabel.setText("FEE".equals(chartDiv) ? "요금" : "전력");
         for (int i = 0; i < 4; i++) {
             boolean sel = TGTS[i].equals(chartTgt);
             tgtBtn[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(sel ? ACCENT : cFill, 100), null));
@@ -594,6 +632,17 @@ public class MainActivity extends Activity {
     }
 
     /** x축 글자는 원본과 같다: hour → 시:분, day → 월-일(일 빨강, 토 파랑), month → 월, year → 연도. */
+    /** 서버에서 받은 전원 상태를 표시하고 스위치를 맞춘다 (요청은 보내지 않음). */
+    private void setPowerUi(boolean on) {
+        state.setText(on ? "켜짐" : "꺼짐");
+        state.setTextColor(on ? ACCENT : cSub);
+        if (powerSw.isChecked() != on) {
+            syncingPower = true;
+            powerSw.setChecked(on);
+            syncingPower = false;
+        }
+    }
+
     private void showChart(String tgt, Api.Chart c) {
         int n = c.n.length;
         String[] lab = new String[n];
@@ -614,7 +663,7 @@ public class MainActivity extends Activity {
             else lab[i] = v;
         }
         String unit = "Won".equals(c.unit) ? "원" : c.unit;
-        chartUnit.setText("단위 : " + unit + ("month".equals(tgt) && c.old != null ? "   ━ 현재  ┅ 전년" : ""));
+        chartUnit.setText(("month".equals(tgt) && c.old != null ? "━ 현재 ┅ 전년   " : "") + "단위 : " + unit);
         chartEmpty.setText(n == 0 ? "데이터가 없어요" : "");
         chart.setData(lab, col, c.sv, "month".equals(tgt) ? c.old : null);
         // 원본처럼 최근 값이 보이도록 오른쪽 끝으로 이동
@@ -630,15 +679,14 @@ public class MainActivity extends Activity {
     }
 
     private void power(boolean on) {
-        if (!ready()) return;
+        if (!ready()) { setPowerUi(!on); return; }
         final boolean v = Prefs.flag(this, "inv") ? !on : on;
-        say("보내는 중…");
         L.d((on ? "켜기" : "끄기") + " 요청");
         BG.execute(() -> {
             Api.Res r = Api.setPower(Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "dev"), v);
             runOnUiThread(() -> {
-                if (r.ok()) { say(on ? "켜기 요청 보냄" : "끄기 요청 보냄"); h.postDelayed(this::startLive, 1500); }
-                else say(fail(r));
+                if (r.ok()) { say(""); h.postDelayed(this::startLive, 1500); }
+                else { say(fail(r)); setPowerUi(!on); }
             });
         });
     }
