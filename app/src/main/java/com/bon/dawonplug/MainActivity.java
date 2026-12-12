@@ -64,8 +64,14 @@ public class MainActivity extends Activity {
     private int wsFails;
     private long lastWsWatt;
     private final Runnable wsRetry = this::startWs;
-    private LinearLayout rootView;
-    private boolean probing;
+    private ChartView chart;
+    private android.widget.HorizontalScrollView chartScroll;
+    private TextView chartUnit, chartEmpty;
+    private final TextView[] divBtn = new TextView[2], tgtBtn = new TextView[4];
+    private static final String[] DIVS = {"POWER", "FEE"}, DIV_NAMES = {"전력", "요금"};
+    private static final String[] TGTS = {"hour", "day", "month", "year"}, TGT_NAMES = {"Hour", "Day", "Month", "Year"};
+    private String chartDiv = "POWER", chartTgt = "hour";
+    private boolean chartLoading;
 
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
@@ -154,7 +160,6 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         LinearLayout root = new LinearLayout(this);
-        rootView = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(cBg);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
@@ -199,6 +204,38 @@ public class MainActivity extends Activity {
         row.addView(pill("끄기", cFill, cText, v -> power(false)), weight(4));
         c2.addView(row);
 
+
+        // 사용량 그래프 (원본 상세 화면과 같은 구성: 요금/전력, Hour/Day/Month/Year)
+        LinearLayout cg = card(root, "사용량");
+        LinearLayout dr0 = new LinearLayout(this);
+        for (int i = 0; i < 2; i++) {
+            final String k = DIVS[i];
+            divBtn[i] = pill(DIV_NAMES[i], cFill, cText, v -> { chartDiv = k; paintChartTabs(); loadChart(); });
+            dr0.addView(divBtn[i], weight(3));
+        }
+        cg.addView(dr0);
+        LinearLayout tr0 = new LinearLayout(this);
+        for (int i = 0; i < 4; i++) {
+            final String k = TGTS[i];
+            tgtBtn[i] = pill(TGT_NAMES[i], cFill, cText, v -> { chartTgt = k; paintChartTabs(); loadChart(); });
+            tgtBtn[i].setTextSize(14);
+            tgtBtn[i].setMinHeight(dp(42));
+            tr0.addView(tgtBtn[i], weight(2));
+        }
+        cg.addView(tr0, mp(8));
+        chartUnit = tv("단위 : —", 13, cSub, false);
+        chartUnit.setPadding(0, dp(12), 0, dp(4));
+        cg.addView(chartUnit);
+        chart = new ChartView(this, ACCENT, cText, cSub, cFill, cCard);
+        chartScroll = new android.widget.HorizontalScrollView(this);
+        chartScroll.setHorizontalScrollBarEnabled(false);
+        chartScroll.setFillViewport(true);
+        chartScroll.addView(chart);
+        cg.addView(chartScroll);
+        chartEmpty = tv("", 13, cSub, false);
+        chartEmpty.setGravity(Gravity.CENTER);
+        cg.addView(chartEmpty);
+        paintChartTabs();
 
         // 기기
         LinearLayout c4 = card(root, "기기");
@@ -264,7 +301,6 @@ public class MainActivity extends Activity {
         gr.addView(pill("로그 복사", cFill, cText, v -> copyLog()), weight(4));
         gr.addView(pill("로그 지우기", cFill, cText, v -> { L.clear(); L.d("로그 지움"); toast("로그를 지웠어요"); }), weight(4));
         c7.addView(gr, mp(10));
-        c7.addView(pill("원본 차트 분석 (60초, 임시)", cFill, cText, v -> runProbe()), mp(8));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(cBg);
@@ -306,6 +342,7 @@ public class MainActivity extends Activity {
         if (!Prefs.loggedIn(this)) say("로그인 값이 없어요. AIPM 앱에서 가져오거나 파일을 불러오세요");
         else if (Prefs.get(this, "dev").isEmpty()) say("기기를 서버에서 불러오거나 ID를 입력하세요");
         startLive();
+        loadChart();
     }
 
     @Override
@@ -516,19 +553,72 @@ public class MainActivity extends Activity {
         toast("로그를 복사했어요");
     }
 
-    // ───────── (임시) 원본 차트 분석 ─────────
+    // ───────── 사용량 그래프 ─────────
 
-    private void runProbe() {
-        if (probing) { toast("이미 분석 중이에요"); return; }
-        if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) { say("로그인 값과 기기가 필요해요"); return; }
-        probing = true;
-        say("원본 차트 분석 중… 60초 동안 앱을 화면에 띄워 두세요");
-        String[] lg = {Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site")};
-        new OrigProbe(this, Prefs.get(this, "dev"), term(), lg).run(rootView, 60, () -> {
-            probing = false;
-            say("원본 차트 분석 완료 — \"로그 복사\"를 눌러 보내 주세요");
-            toast("원본 차트 분석 완료");
+    private void paintChartTabs() {
+        for (int i = 0; i < 2; i++) {
+            boolean sel = DIVS[i].equals(chartDiv);
+            divBtn[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(sel ? ACCENT : cFill, 100), null));
+            divBtn[i].setTextColor(sel ? 0xFFFFFFFF : cText);
+        }
+        for (int i = 0; i < 4; i++) {
+            boolean sel = TGTS[i].equals(chartTgt);
+            tgtBtn[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(sel ? ACCENT : cFill, 100), null));
+            tgtBtn[i].setTextColor(sel ? 0xFFFFFFFF : cText);
+        }
+    }
+
+    /** 원본 상세 화면과 같은 요청으로 그래프 데이터를 받아 그린다. 세션이 만료됐으면 한 번 다시 로그인한다. */
+    private void loadChart() {
+        if (chartLoading || !Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
+        chartLoading = true;
+        chartEmpty.setText("불러오는 중…");
+        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
+        final String tgt = chartTgt, div = chartDiv, term = term();
+        BG.execute(() -> {
+            if (webSess == null) webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
+            Api.Chart c = Api.chart(webSess, dv, tgt, div);
+            if (c == null) {
+                webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
+                c = Api.chart(webSess, dv, tgt, div);
+            }
+            final Api.Chart res = c;
+            runOnUiThread(() -> {
+                chartLoading = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (!tgt.equals(chartTgt) || !div.equals(chartDiv)) { loadChart(); return; }
+                if (res == null) { chartEmpty.setText("그래프를 불러오지 못했어요"); return; }
+                showChart(tgt, res);
+            });
         });
+    }
+
+    /** x축 글자는 원본과 같다: hour → 시:분, day → 월-일(일 빨강, 토 파랑), month → 월, year → 연도. */
+    private void showChart(String tgt, Api.Chart c) {
+        int n = c.n.length;
+        String[] lab = new String[n];
+        int[] col = new int[n];
+        java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US);
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        for (int i = 0; i < n; i++) {
+            String v = c.n[i];
+            if ("hour".equals(tgt)) lab[i] = v.length() >= 16 ? v.substring(11, 16) : v;
+            else if ("day".equals(tgt)) {
+                lab[i] = v.length() >= 10 ? v.substring(5, 10) : v;
+                try {
+                    cal.setTime(df.parse(v));
+                    int dow = cal.get(java.util.Calendar.DAY_OF_WEEK);
+                    col[i] = dow == java.util.Calendar.SUNDAY ? 0xFFE53935 : dow == java.util.Calendar.SATURDAY ? 0xFF3E7BFF : 0;
+                } catch (Exception ignored) { }
+            } else if ("month".equals(tgt)) lab[i] = v.length() >= 7 ? v.substring(5, 7) : v;
+            else lab[i] = v;
+        }
+        String unit = "Won".equals(c.unit) ? "원" : c.unit;
+        chartUnit.setText("단위 : " + unit + ("month".equals(tgt) && c.old != null ? "   ━ 현재  ┅ 전년" : ""));
+        chartEmpty.setText(n == 0 ? "데이터가 없어요" : "");
+        chart.setData(lab, col, c.sv, "month".equals(tgt) ? c.old : null);
+        // 원본처럼 최근 값이 보이도록 오른쪽 끝으로 이동
+        chartScroll.post(() -> chartScroll.fullScroll(View.FOCUS_RIGHT));
     }
 
     // ───────── 제어 ─────────

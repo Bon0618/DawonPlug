@@ -274,6 +274,56 @@ final class Api {
         }
     }
 
+    /** 사용량 그래프 데이터 (원본 상세 화면의 get_chart_data 응답). */
+    static final class Chart {
+        String unit = "";
+        String[] n = new String[0];
+        double[] sv = new double[0];
+        double[] old;
+        double summary;
+    }
+
+    /**
+     * 원본 상세 화면과 같은 그래프 요청.
+     * target: hour / day / month / year, showdiv: POWER(전력) / FEE(요금). 세션이 만료됐으면 null.
+     */
+    static Chart chart(WebSession ws, String dev, String target, String showdiv) {
+        if (ws == null) return null;
+        try {
+            String form = "device_id=" + enc(dev) + "&resource_uri=" + enc("/100/0/21") + "&target=" + enc(target)
+                    + "&type=avg&showdiv=" + enc(showdiv);
+            String body = http(WEB + "/iot2/product/get_chart_data.opi", form, ws.cm).trim();
+            if (!body.startsWith("{")) { L.d("그래프 응답이 JSON 아님 (세션 만료로 보임)"); return null; }
+            JSONObject st = new JSONObject(body).optJSONObject("statistic");
+            if (st == null) { L.d("그래프 응답에 statistic 없음"); return null; }
+            Chart c = new Chart();
+            JSONArray a = st.optJSONArray("stat_info");
+            int len = a == null ? 0 : a.length();
+            c.n = new String[len];
+            c.sv = new double[len];
+            for (int i = 0; i < len; i++) {
+                JSONObject o = a.optJSONObject(i);
+                c.n[i] = o == null ? "" : o.optString("n", "");
+                c.sv[i] = o == null ? 0 : o.optDouble("sv", 0);
+                if (o != null && c.unit.isEmpty()) c.unit = o.optString("unit", "");
+            }
+            JSONArray b = st.optJSONArray("stat_info_old");
+            if (b != null) {
+                c.old = new double[b.length()];
+                for (int i = 0; i < b.length(); i++) {
+                    JSONObject o = b.optJSONObject(i);
+                    c.old[i] = o == null ? 0 : o.optDouble("sv", 0);
+                }
+            }
+            c.summary = st.optDouble("summary_value", 0);
+            L.d("그래프 " + target + "/" + showdiv + " " + len + "개, 단위 " + c.unit);
+            return c;
+        } catch (Exception e) {
+            L.d("그래프 받기 실패 " + e.getClass().getSimpleName());
+            return null;
+        }
+    }
+
     /** 웹 세션으로 계정 기기 목록(device_list.opi)에서 기기 ID를 찾는다. */
     static LinkedHashSet<String> devicesByWeb(WebSession ws) {
         LinkedHashSet<String> out = new LinkedHashSet<>();
