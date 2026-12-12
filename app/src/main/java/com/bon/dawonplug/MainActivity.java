@@ -76,6 +76,21 @@ public class MainActivity extends Activity {
     private String chartDiv = "POWER", chartTgt = "hour";
     private boolean chartLoading;
 
+    // ───── 카드 순서 ─────
+    private static final String[] ORDER_DEFAULT = {"status", "measure", "chart", "dev", "login", "theme", "log"};
+    private static final java.util.Map<String, String> CARD_NAMES = new java.util.HashMap<>();
+    static {
+        CARD_NAMES.put("status", "실시간");
+        CARD_NAMES.put("measure", "구간 측정");
+        CARD_NAMES.put("chart", "사용량");
+        CARD_NAMES.put("dev", "기기");
+        CARD_NAMES.put("login", "로그인");
+        CARD_NAMES.put("theme", "테마");
+        CARD_NAMES.put("log", "로그");
+    }
+    private final java.util.LinkedHashMap<String, View> cards = new java.util.LinkedHashMap<>();
+    private LinearLayout cardRoot;
+
     // ───── 구간 사용량 측정 ─────
     // 정확한 값: 플러그 누적 전력량(/100/0/21, kWh) 시작·종료 차이. 진행 중 표시: 마지막 누적값 + 그 뒤 실시간 W 적분.
     private TextView mUsage, mInfo, mLast;
@@ -215,9 +230,16 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(cBg);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
 
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = tv("다원 플러그", 34, cText, true);
         title.setPadding(dp(8), dp(4), 0, dp(2));
-        root.addView(title);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView orderBtn = pill("⇅", cFill, cText, v -> editOrder());
+        orderBtn.setMinHeight(dp(40));
+        orderBtn.setMinWidth(dp(48));
+        titleRow.addView(orderBtn);
+        root.addView(titleRow);
 
         // 상태 카드: [기기 이름 · 상태 …… 전원 스위치] / [실시간 W …… 사용량·온도·수신 시각]
         LinearLayout c1 = card(root, null);
@@ -391,6 +413,17 @@ public class MainActivity extends Activity {
         gr.addView(pill("로그 복사", cFill, cText, v -> copyLog()), weight(4));
         gr.addView(pill("로그 지우기", cFill, cText, v -> { L.clear(); L.d("로그 지움"); toast("로그를 지웠어요"); }), weight(4));
         c7.addView(gr, mp(10));
+
+        // 카드 순서 (저장된 순서로 다시 배치)
+        cardRoot = root;
+        cards.put("status", c1);
+        cards.put("measure", (View) cm.getParent());
+        cards.put("chart", cg);
+        cards.put("dev", (View) c4.getParent());
+        cards.put("login", (View) c5.getParent());
+        cards.put("theme", (View) c6.getParent());
+        cards.put("log", (View) c7.getParent());
+        applyOrder(loadOrder());
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(cBg);
@@ -687,6 +720,69 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("log", t));
         toast("로그를 복사했어요");
+    }
+
+    // ───────── 카드 순서 ─────────
+
+    /** 저장된 순서. 빠진 카드(새로 생긴 카드)는 기본 순서대로 뒤에 붙인다. */
+    private ArrayList<String> loadOrder() {
+        ArrayList<String> o = new ArrayList<>();
+        for (String k : Prefs.get(this, "order").split(",")) if (CARD_NAMES.containsKey(k) && !o.contains(k)) o.add(k);
+        for (String k : ORDER_DEFAULT) if (!o.contains(k)) o.add(k);
+        return o;
+    }
+
+    private void applyOrder(ArrayList<String> order) {
+        for (View v : cards.values()) cardRoot.removeView(v);
+        for (String k : order) {
+            View v = cards.get(k);
+            if (v != null) cardRoot.addView(v);
+        }
+    }
+
+    /** 순서 편집 창: 카드마다 ▲▼ 로 옮기고 저장한다. */
+    private void editOrder() {
+        final ArrayList<String> order = loadOrder();
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setPadding(dp(20), dp(8), dp(20), 0);
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            list.removeAllViews();
+            for (int i = 0; i < order.size(); i++) {
+                final int idx = i;
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(4), 0, dp(4));
+                row.addView(tv(CARD_NAMES.get(order.get(i)), 16, cText, false), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                TextView up = pill("▲", cFill, i == 0 ? cSub : cText, v -> {
+                    if (idx > 0) { java.util.Collections.swap(order, idx, idx - 1); render[0].run(); }
+                });
+                TextView down = pill("▼", cFill, i == order.size() - 1 ? cSub : cText, v -> {
+                    if (idx < order.size() - 1) { java.util.Collections.swap(order, idx, idx + 1); render[0].run(); }
+                });
+                for (TextView b : new TextView[]{up, down}) { b.setMinHeight(dp(40)); b.setMinWidth(dp(52)); }
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                lp.leftMargin = dp(6);
+                row.addView(up, lp);
+                row.addView(down, lp);
+                list.addView(row);
+            }
+        };
+        render[0].run();
+        ScrollView sc = new ScrollView(this);
+        sc.addView(list);
+        new AlertDialog.Builder(this).setTitle("카드 순서").setView(sc)
+                .setPositiveButton("저장", (d, w) -> {
+                    Prefs.put(this, "order", android.text.TextUtils.join(",", order));
+                    applyOrder(order);
+                    L.d("카드 순서 변경");
+                })
+                .setNeutralButton("기본 순서", (d, w) -> {
+                    Prefs.put(this, "order", "");
+                    applyOrder(loadOrder());
+                })
+                .setNegativeButton("취소", null).show();
     }
 
     // ───────── 구간 사용량 측정 ─────────
