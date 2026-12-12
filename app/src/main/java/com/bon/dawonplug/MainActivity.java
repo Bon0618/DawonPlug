@@ -209,6 +209,7 @@ public class MainActivity extends Activity {
         });
         c4.addView(login, mp(6));
         c4.addView(pill("AIPM 앱에서 로그인 값 가져오기 (루트)", cFill, cText, v -> importFromAipm()), mp(8));
+        c4.addView(pill("로그인 페이지 분석 (개발용)", cFill, cText, v -> analyzeLogin()), mp(8));
         c4.addView(pill("화면 메시지 복사", cFill, cText, v -> copyLog()), mp(8));
 
         dbg = tv("", 11, cSub, false);
@@ -347,6 +348,61 @@ public class MainActivity extends Activity {
                 if (r.ok()) { say(on ? "켜기 요청 보냄" : "끄기 요청 보냄"); refreshLater(); }
                 else say(fail(r));
             });
+        }).start();
+    }
+
+    private static String httpGet(String u) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+        c.setConnectTimeout(10000);
+        c.setReadTimeout(15000);
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
+        java.io.InputStream is = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[4096];
+        int n;
+        while (is != null && (n = is.read(b)) > 0) o.write(b, 0, n);
+        return o.toString("UTF-8");
+    }
+
+    /** 로그인 전 공개 페이지(중계 페이지)의 코드에서 인증 관련 줄만 뽑아 보여준다. 계정 값은 다루지 않는다. */
+    private void analyzeLogin() {
+        say("로그인 페이지 분석 중…");
+        new Thread(() -> {
+            StringBuilder out = new StringBuilder();
+            try {
+                String base = "https://dawonai.com";
+                java.util.ArrayList<String> pages = new java.util.ArrayList<>();
+                pages.add(base + "/login/loginRelay.opi");
+                java.util.regex.Pattern key = java.util.regex.Pattern.compile("(?i)google|oauth|redirect|client_?id|AndroidApp|sso|token|scope|response_type|state=|location\\.href");
+                java.util.HashSet<String> seen = new java.util.HashSet<>();
+                int lines = 0;
+                for (int i = 0; i < pages.size() && i < 8; i++) {
+                    String u = pages.get(i);
+                    if (!seen.add(u)) continue;
+                    String body;
+                    try { body = httpGet(u); } catch (Exception e) { out.append("[").append(u).append("] 실패 ").append(e.getClass().getSimpleName()).append("\n"); continue; }
+                    out.append("[").append(u.replace(base, "")).append("] ").append(body.length()).append("자\n");
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("<script[^>]+src=[\"']([^\"']+)[\"']").matcher(body);
+                    while (m.find()) {
+                        String src = m.group(1);
+                        if (src.startsWith("//")) src = "https:" + src;
+                        else if (src.startsWith("/")) src = base + src;
+                        else if (!src.startsWith("http")) src = base + "/login/" + src;
+                        if (src.startsWith(base) && !src.contains("jquery") && !src.contains("bootstrap")) pages.add(src);
+                    }
+                    for (String ln : body.split("\n")) {
+                        String t = ln.trim();
+                        if (t.length() > 3 && key.matcher(t).find() && lines < 70) {
+                            out.append(t.length() > 220 ? t.substring(0, 220) + "…" : t).append("\n");
+                            lines++;
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                out.append("오류 ").append(e.getClass().getSimpleName());
+            }
+            final String res = out.toString();
+            runOnUiThread(() -> { say("분석 완료 — 아래 내용을 복사해 주세요"); dbg.setText(res); });
         }).start();
     }
 
