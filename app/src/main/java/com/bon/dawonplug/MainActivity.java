@@ -357,8 +357,10 @@ public class MainActivity extends Activity {
         int i = Math.max(0, Math.min(IVS.length - 1, ivIdx() + d));
         Prefs.put(this, "iv", String.valueOf(i));
         updateIv();
-        L.d("갱신 주기 " + IVS[i] + "초");
-        startLive();
+        L.d("대체 조회 주기 " + IVS[i] + "초");
+        // 웹소켓은 건드리지 않고 대체 조회 일정만 다시 잡는다.
+        h.removeCallbacks(loop);
+        if (running) h.postDelayed(loop, IVS[i] * 1000L);
     }
 
     private void startLive() {
@@ -372,13 +374,14 @@ public class MainActivity extends Activity {
     /** AIPM 과 같은 웹소켓 실시간 수신을 시작한다. 실패하면 점점 길게 기다렸다 다시 시도한다. */
     private void startWs() {
         h.removeCallbacks(wsRetry);
-        if (!running || live.isOpen() || wsConnecting) return;
+        if (!running || live.isBusy() || wsConnecting) return;
         if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
         wsConnecting = true;
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
         final String term = term();
         BG.execute(() -> {
-            if (webSess == null || webSess.wsSuffix == null)
+            // 접속할 때마다 새 키가 필요하다. 세션이 살아 있으면 페이지만 다시 받고, 만료됐으면 로그인부터.
+            if (webSess == null || !Api.refreshKey(webSess, id))
                 webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
             final Api.WebSession ws = webSess;
             runOnUiThread(() -> {
@@ -456,8 +459,13 @@ public class MainActivity extends Activity {
             state.setTextColor(on ? ACCENT : cSub);
         }
         upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 실시간");
-        String line = "실시간 전원=" + p + " W=" + w + " kWh=" + wh + " ℃=" + t + " 연결=" + cs;
-        if (!line.equals(lastShown)) { L.d(line); lastShown = line; }
+        StringBuilder line = new StringBuilder("실시간");
+        if (p != null) line.append(" 전원=").append(p);
+        if (w != null) line.append(" W=").append(w);
+        if (wh != null) line.append(" kWh=").append(wh);
+        if (t != null) line.append(" ℃=").append(t);
+        if (cs != null && !"1".equals(cs)) line.append(" 연결상태=").append(cs);
+        if (!line.toString().equals(lastShown)) { L.d(line.toString()); lastShown = line.toString(); }
     }
 
     private String term() {

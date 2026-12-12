@@ -31,14 +31,18 @@ final class Live {
             .build();
 
     private WebSocket ws;
-    private volatile boolean open;
+    private volatile boolean open, connecting;
     private int msgCount;
 
     boolean isOpen() { return open; }
 
+    /** 연결됐거나 연결 중이면 true (중복 접속 방지). */
+    boolean isBusy() { return open || connecting; }
+
     void connect(String userId, Api.WebSession sess, String devId, Listener l) {
         close();
         msgCount = 0;
+        connecting = true;
         final String first = sess.wsMessage != null ? sess.wsMessage
                 : "userInfo;" + userId + sess.wsSuffix + "deviceInfo;productList";
         Request.Builder rb = new Request.Builder().url(sess.wsUri != null ? sess.wsUri : URL);
@@ -52,6 +56,7 @@ final class Live {
             @Override
             public void onOpen(WebSocket w, Response r) {
                 open = true;
+                connecting = false;
                 L.d("웹소켓 연결됨 (" + r.code() + ")");
                 L.d("첫 메시지 보냄 (" + first.length() + "자)");
                 w.send(first);
@@ -88,6 +93,7 @@ final class Live {
             @Override
             public void onClosed(WebSocket w, int code, String reason) {
                 open = false;
+                connecting = false;
                 L.d("웹소켓 닫힘 " + code);
                 l.onState(false, "닫힘 " + code);
             }
@@ -95,6 +101,7 @@ final class Live {
             @Override
             public void onFailure(WebSocket w, Throwable t, Response r) {
                 open = false;
+                connecting = false;
                 L.d("웹소켓 실패 " + t.getClass().getSimpleName() + (r != null ? " (" + r.code() + ")" : ""));
                 l.onState(false, "실패");
             }
@@ -107,5 +114,6 @@ final class Live {
             ws = null;
         }
         open = false;
+        connecting = false;
     }
 }
