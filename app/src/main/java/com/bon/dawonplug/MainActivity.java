@@ -617,7 +617,7 @@ public class MainActivity extends Activity {
     private static String[] suArgs(String[] argv) throws Exception {
         Process p = Runtime.getRuntime().exec(argv);
         final java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
-        Thread t = BG.execute(() -> {
+        Thread t = new Thread(() -> {
             try (InputStream is = p.getErrorStream()) {
                 byte[] b = new byte[2048];
                 int n;
