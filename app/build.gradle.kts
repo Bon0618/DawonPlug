@@ -10,8 +10,8 @@ android {
         applicationId = "com.bon.dawonplug"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     // 서명 키는 저장소에 두지 않는다. 시크릿(KEYSTORE_BASE64, KEYSTORE_PASSWORD)이 있으면

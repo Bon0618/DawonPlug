@@ -18,11 +18,16 @@ import android.widget.Toast;
  * AndroidApp.setUserInfo(...) 를 부르고, 여기서 user_id 와 sso_token 만 앱 전용 저장소에 보관한다.
  */
 public class LoginActivity extends Activity {
+    private static final String HOME = "https://dawonai.com/iot2";
+    private static final String RELAY = HOME + "/login/loginRelay.opi";
     private WebView web;
+    private String googleClientId = "";
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        googleClientId = getIntent().getStringExtra("g");
+        if (googleClientId == null) googleClientId = "";
         web = new WebView(this);
         setContentView(web);
         WebSettings s = web.getSettings();
@@ -44,8 +49,23 @@ public class LoginActivity extends Activity {
                 } catch (Exception ignored) { }
                 return true;
             }
+
+            // AIPM 앱과 같은 방식: 중계 페이지가 열리면 loginrelay(clientId, url)을 호출해 구글 인증을 시작한다.
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                if (!googleClientId.isEmpty() && url != null && url.contains("/login/loginRelay.opi")) {
+                    String cid = googleClientId.replace("\\", "").replace("'", "");
+                    v.evaluateJavascript("loginrelay('" + cid + "','" + RELAY + "');", null);
+                }
+            }
         });
-        web.loadUrl("https://dawonai.com/iot2");
+        web.loadUrl(googleClientId.isEmpty() ? HOME : RELAY);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (Prefs.loggedIn(this)) { setResult(RESULT_OK); finish(); }
     }
 
     @Override
@@ -65,11 +85,29 @@ public class LoginActivity extends Activity {
         // AIPM: setUserInfo(id, auth, email, name, site) — 이메일·이름·사이트는 저장하지 않는다.
         @JavascriptInterface
         public void setUserInfo(String id, String auth, String email, String name, String site) {
+            save(id, auth);
+        }
+
+        // 구글 로그인 중계 화면에서 호출됨 (인자 순서는 setUserInfo와 같다)
+        @JavascriptInterface
+        public void loginGoogle(String id, String auth, String email, String name, String site) {
+            save(id, auth);
+        }
+
+        // 로그인 페이지의 Google 버튼: 별도 화면에서 중계 페이지를 열어 인증한다.
+        @JavascriptInterface
+        public void loginWithGoogle(String clientId) {
+            runOnUiThread(() -> startActivityForResult(
+                    new Intent(LoginActivity.this, LoginActivity.class).putExtra("g", clientId == null ? "" : clientId), 1));
+        }
+
+        private void save(String id, String auth) {
             if (id == null || auth == null || id.isEmpty() || auth.isEmpty()) return;
             Prefs.put(LoginActivity.this, "id", id);
             Prefs.put(LoginActivity.this, "auth", auth);
             runOnUiThread(() -> {
                 Toast.makeText(LoginActivity.this, "로그인됨", Toast.LENGTH_SHORT).show();
+                setResult(RESULT_OK);
                 finish();
             });
         }
