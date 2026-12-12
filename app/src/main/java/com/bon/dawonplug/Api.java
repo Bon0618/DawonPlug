@@ -193,7 +193,8 @@ final class Api {
         String wsMessage, wsUri;
         /** 웹소켓 Origin (시험으로 통과한 값을 기억). */
         String origin = "https://dawonai.com";
-        boolean probed;
+        /** 로그인 때 받은 기기 목록 응답 (기기 불러오기에 재사용). */
+        String deviceList;
 
         /** 웹소켓 요청에 붙일 쿠키 (브라우저처럼). */
         String cookieHeader() {
@@ -222,18 +223,21 @@ final class Api {
             if (!ok) return null;
             WebSession ws = new WebSession();
             ws.cm = cm;
+            // 브라우저(AIPM 웹뷰)와 같은 순서: 기기 목록 → 제품 목록 화면 → 그 화면의 스크립트.
+            // 서버는 제품 목록 화면을 열 때 웹소켓 인증 키를 만들어 스크립트에 넣어 준다.
+            ws.deviceList = http(WEB + "/iot2/product/device_list.opi", null, cm);
+            String page = http(WEB + "/iot2/product/productList.opi", null, cm);
             String fn = http(WEB + "/iot2/js/functions-dev.opi", null, cm);
             // 페이지에 들어 있는 인증 값은 로그에서 가리도록 등록만 하고, 기록하지 않는다.
             Matcher u = URL_AUTH.matcher(fn);
             while (u.find()) L.addSecret(u.group(1));
             Matcher m = WS_AUTH.matcher(fn);
             if (m.find()) {
-                ws.wsSuffix = m.group(1);
-                for (String part : ws.wsSuffix.split(";")) L.addSecret(part);
+                String suf = m.group(1);
+                for (String part : suf.split(";")) L.addSecret(part);
+                if (suf.replace(";", "").length() >= 8) ws.wsSuffix = suf;
             }
-            L.d("웹소켓 인증 값 " + (ws.wsSuffix == null ? "없음" : "받음"));
-            // AIPM 제품 목록 화면과 똑같은 첫 메시지·주소를 페이지에서 그대로 만든다.
-            String page = http(WEB + "/iot2/product/productList.opi", null, cm);
+            L.d("웹소켓 인증 키 " + (ws.wsSuffix == null ? "없음 (빈 값)" : "받음"));
             Matcher mm = WS_MSG.matcher(page);
             if (mm.find() && ws.wsSuffix != null) {
                 String pageId = mm.group(2);
@@ -241,11 +245,7 @@ final class Api {
                 if (pageId.indexOf('/') > 2) L.addSecret(pageId.substring(0, pageId.indexOf('/')));
                 ws.wsMessage = mm.group(1) + pageId + ws.wsSuffix + mm.group(3);
                 L.d("페이지 아이디와 저장된 아이디: " + (pageId.equals(id) ? "같음" : "다름"));
-                int semi = 0;
-                for (char ch : ws.wsSuffix.toCharArray()) if (ch == ';') semi++;
-                L.d("첫 메시지 구성 길이: 앞 " + mm.group(1).length() + " + 아이디 " + pageId.length() + " + 인증 " + ws.wsSuffix.length()
-                        + "(; " + semi + "개) + 뒤 " + mm.group(3).length());
-            } else L.d("페이지에서 웹소켓 메시지를 찾지 못함");
+            }
             Matcher mu = WS_URI.matcher(page);
             if (mu.find()) ws.wsUri = mu.group(1);
             L.d("쿠키 " + cm.getCookieStore().getCookies().size() + "개");
@@ -261,7 +261,7 @@ final class Api {
         LinkedHashSet<String> out = new LinkedHashSet<>();
         if (ws == null) return out;
         try {
-            String list = http(WEB + "/iot2/product/device_list.opi", null, ws.cm);
+            String list = ws.deviceList != null ? ws.deviceList : http(WEB + "/iot2/product/device_list.opi", null, ws.cm);
             Matcher m = DEV_ID.matcher(list);
             while (m.find()) out.add(m.group());
             L.d("웹 기기 목록 " + out.size() + "개");

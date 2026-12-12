@@ -380,16 +380,6 @@ public class MainActivity extends Activity {
             if (webSess == null || webSess.wsSuffix == null)
                 webSess = Api.webLogin(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term);
             final Api.WebSession ws = webSess;
-            // 한 번 바로 닫힌 뒤에는 접속 조합을 시험해 본다 (세션당 한 번).
-            if (ws != null && ws.wsSuffix != null && wsFails >= 1 && !ws.probed) {
-                ws.probed = true;
-                runOnUiThread(() -> say("실시간 연결 시험 중… (최대 1분, 앱을 화면에 띄워 두세요)"));
-                Live.probe(ws, id);
-                runOnUiThread(() -> {
-                    say("실시간 연결 시험 완료 — 이제 \"로그 복사\"를 눌러 보내 주세요");
-                    toast("연결 시험 완료");
-                });
-            }
             runOnUiThread(() -> {
                 wsConnecting = false;
                 if (!running) return;

@@ -104,44 +104,6 @@ final class Live {
         });
     }
 
-    /**
-     * 서버가 바로 닫는 원인을 찾기 위해 Origin·메시지 형식을 바꿔 가며 짧게 접속해 본다 (작업 스레드에서 호출).
-     * 통과한 조합을 sess 에 기억한다. 메시지 원문은 기록하지 않는다.
-     */
-    static void probe(Api.WebSession sess, String userId) {
-        String[] origins = {"https://dawonai.com", "https://dwapi.dawonai.com:18443", "https://dwapi.dawonai.com", null};
-        String built = "userInfo;" + userId + sess.wsSuffix + "deviceInfo;productList";
-        String[][] msgs = sess.wsMessage != null && !sess.wsMessage.equals(built)
-                ? new String[][]{{"페이지", sess.wsMessage}, {"조립", built}} : new String[][]{{"페이지", built}};
-        for (String[] m : msgs) {
-            for (String o : origins) {
-                final int[] got = {0};
-                final String[] end = {"응답 없음"};
-                final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-                final long t0 = System.currentTimeMillis();
-                Request.Builder rb = new Request.Builder().url(sess.wsUri != null ? sess.wsUri : URL);
-                if (o != null) rb.header("Origin", o);
-                String ck = sess.cookieHeader();
-                if (!ck.isEmpty()) rb.header("Cookie", ck);
-                WebSocket w = CLIENT.newWebSocket(rb.build(), new WebSocketListener() {
-                    @Override public void onOpen(WebSocket ws, Response r) { ws.send(m[1]); }
-                    @Override public void onMessage(WebSocket ws, String t) { got[0]++; if (got[0] >= 1) { end[0] = "메시지 받음"; done.countDown(); } }
-                    @Override public void onClosing(WebSocket ws, int c, String r) { end[0] = "닫힘 " + c + " (" + (System.currentTimeMillis() - t0) + "ms)"; done.countDown(); }
-                    @Override public void onFailure(WebSocket ws, Throwable t, Response r) { end[0] = "실패 " + t.getClass().getSimpleName() + (r != null ? " " + r.code() : ""); done.countDown(); }
-                });
-                try { done.await(6, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
-                w.close(1000, null);
-                L.d("시험 메시지=" + m[0] + " Origin=" + (o == null ? "없음" : o.replace("https://", "")) + " → " + end[0]);
-                if (got[0] > 0 || end[0].equals("응답 없음")) {
-                    sess.origin = o;
-                    sess.wsMessage = m[1];
-                    L.d("통과 조합 사용");
-                    return;
-                }
-            }
-        }
-    }
-
     void close() {
         if (ws != null) {
             ws.close(1000, null);
