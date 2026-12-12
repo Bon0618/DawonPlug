@@ -130,6 +130,7 @@ public class MainActivity extends Activity {
         night = "dark".equals(th) || ("sys".equals(th) && sysNight);
         setTheme(night ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         super.onCreate(b);
+        Prefs.syncSecrets(this);
         L.d("앱 시작 v" + ver() + " (Android " + Build.VERSION.RELEASE + ", 테마 " + th + ")");
 
         cBg = night ? 0xFF000000 : 0xFFF6F6F6;

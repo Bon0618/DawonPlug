@@ -14,8 +14,25 @@ final class L {
     private static final ArrayDeque<String> Q = new ArrayDeque<>();
     private static final SimpleDateFormat F = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US);
 
+    private static final java.util.regex.Pattern EMAIL = java.util.regex.Pattern.compile("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}");
+    private static final java.util.ArrayList<String> SECRETS = new java.util.ArrayList<>();
+
+    /** 로그에서 가릴 값(아이디·토큰·이메일·이름)을 등록한다. 값 자체는 로그에 남지 않는다. */
+    static synchronized void secrets(String... v) {
+        SECRETS.clear();
+        for (String x : v) if (x != null && x.length() >= 3) SECRETS.add(x);
+        // 아이디가 "이메일/google" 형태면 앞부분도 따로 가린다.
+        for (String x : v) if (x != null && x.indexOf('/') > 2) SECRETS.add(x.substring(0, x.indexOf('/')));
+    }
+
+    private static String scrub(String s) {
+        for (String x : SECRETS) if (s.contains(x)) s = s.replace(x, "[가림]");
+        return EMAIL.matcher(s).replaceAll("[가림]");
+    }
+
     static synchronized void d(String s) {
         if (s == null) return;
+        s = scrub(s);
         if (s.length() > 1500) s = s.substring(0, 1500) + "…";
         Q.addLast(F.format(new Date()) + " " + s);
         while (Q.size() > MAX) Q.removeFirst();

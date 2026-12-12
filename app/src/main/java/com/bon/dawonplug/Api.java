@@ -204,28 +204,9 @@ final class Api {
             L.d("device_list 기기 " + out.size() + "개");
             if (verbose) {
                 String page = http(WEB + "/iot2/product/productList.opi", null, cm);
-                logContext(page, "Info\\.opi|Info\\b|goDetail|goDevice|detail|function getUrlAuth|\\+\\s*['\"]\\.opi", 16);
-                LinkedHashSet<String> targets = new LinkedHashSet<>(out);
-                if (savedDev != null && !savedDev.isEmpty()) targets.add(savedDev);
-                for (String did : targets) {
-                    String info = "";
-                    for (String path : new String[]{"/iot2/aiSmartPlug/aiSmartPlugInfo.opi", "/iot2/smartPlug/aiSmartPlugInfo.opi",
-                            "/iot2/product/aiSmartPlug/aiSmartPlugInfo.opi", "/iot2/device/aiSmartPlugInfo.opi", "/iot2/aiSmartPlugInfo.opi"}) {
-                        info = http(WEB + path + "?devicesId=" + enc(did), null, cm);
-                        if (info.length() > 2000) break;
-                    }
-                    L.d("상세 페이지 " + info.length() + "자");
-                    logEndpoints(info);
-                    // 실시간 값 수신 방식(웹소켓) 단서: 주소·연결·구독·메시지 처리 부분 주변만 남긴다.
-                    logContext(info, LIVE_RE, 20);
-                    for (String js : scripts(info)) {
-                        if (js.contains("jquery") || js.contains("vue.min") || js.contains("echarts")) continue;
-                        String code = http(WEB + js, null, cm);
-                        L.d("스크립트 " + js + " " + code.length() + "자");
-                        logContext(code, LIVE_RE, 8);
-                    }
-                    break;
-                }
+                logContext(page, "wsUri|new WebSocket|websocket\\.(send|onmessage|onopen)|onmessage\\s*=|function reMapping|B540|aiSmartPlug|hrefORG\\s*=|\\.href\\s*=\\s*['\"]/iot2", 30);
+                String fn = http(WEB + "/iot2/js/functions-dev.opi", null, cm);
+                logContext(fn, "function getWsAuth|function getUrlAuth|wss?://", 6);
             }
         } catch (Exception e) {
             L.d("웹 기기 목록 실패 " + e.getClass().getSimpleName());
@@ -302,7 +283,7 @@ final class Api {
         Matcher m = Pattern.compile(re).matcher(page);
         int n = 0;
         while (m.find() && n < max) {
-            int a = Math.max(0, m.start() - 120), z = Math.min(page.length(), m.end() + 160);
+            int a = Math.max(0, m.start() - 100), z = Math.min(page.length(), m.end() + 400);
             L.d("문맥: " + page.substring(a, z).replaceAll("\\s+", " "));
             n++;
         }
