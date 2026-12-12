@@ -98,6 +98,7 @@ public class MainActivity extends Activity {
             }
         });
         root.addView(login);
+        root.addView(btn("AIPM 앱에서 로그인 값 가져오기 (루트)", v -> importFromAipm()));
 
         dbg = new TextView(this);
         dbg.setTextSize(11);
@@ -161,6 +162,48 @@ public class MainActivity extends Activity {
                 dbg.setText(summary);
             });
         }).start();
+    }
+
+    /**
+     * 루트(su)가 있으면 AIPM 앱 저장소에서 로그인 값(sId, sAuth)만 읽어 이 앱 전용 저장소에 복사한다.
+     * 읽은 내용은 화면에도 로그에도 남기지 않는다.
+     */
+    private void importFromAipm() {
+        say("가져오는 중… (루트 허용 창이 뜨면 허용)");
+        new Thread(() -> {
+            String result;
+            try {
+                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c",
+                        "cat /data/data/com.dawon.aipm/shared_prefs/*.xml"});
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream is = p.getInputStream()) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+                }
+                p.waitFor();
+                String xml = bo.toString("UTF-8");
+                String id = pick(xml, "sId");
+                String auth = pick(xml, "sAuth");
+                if (id.isEmpty() || auth.isEmpty()) {
+                    result = "AIPM에 로그인된 값이 없어요. AIPM에 로그인한 상태인지 확인하세요";
+                } else {
+                    Prefs.put(this, "id", id);
+                    Prefs.put(this, "auth", auth);
+                    result = "가져왔어요";
+                }
+            } catch (Exception e) {
+                result = "루트를 쓸 수 없어요 (KernelSU 루트 확인)";
+            }
+            final String m = result;
+            runOnUiThread(() -> { say(m); updateLogin(); });
+        }).start();
+    }
+
+    private static String pick(String xml, String key) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("<string name=\"" + key + "\">([^<]*)</string>").matcher(xml);
+        return m.find() ? m.group(1).trim() : "";
     }
 
     private String fail(Api.Res r) {
