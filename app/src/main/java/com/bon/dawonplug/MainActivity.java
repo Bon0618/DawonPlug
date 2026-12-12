@@ -1,6 +1,7 @@
 package com.bon.dawonplug;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -9,33 +10,50 @@ import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.SpannableString;
 import android.text.style.RelativeSizeSpan;
-import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
-import android.webkit.CookieManager;
-import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONObject;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class MainActivity extends Activity {
-    private TextView state, watt, temp, energy, upd, msg, dbg, ivText, login;
-    private EditText dev, urlIn, keyIn;
-    private int cBg, cCard, cText, cSub, cFill;
+    private static final int REQ_EXPORT = 11, REQ_IMPORT = 12;
     private static final int ACCENT = 0xFF3E91FF;
     private static final int[] IVS = {2, 3, 5, 10, 15, 30, 60};
+    private static final String[] THEMES = {"sys", "light", "dark"};
+    private static final String[] THEME_NAMES = {"시스템", "라이트", "다크"};
+
+    private TextView state, watt, temp, energy, upd, msg, ivText, loginState, devName;
+    private EditText dev;
+    private final TextView[] themeBtn = new TextView[3];
+    private int cBg, cCard, cText, cSub, cFill;
+    private boolean night;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable loop = this::tick;
     private boolean resumed, busy, running;
+    private String lastShown = "";
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
 
@@ -59,7 +77,8 @@ public class MainActivity extends Activity {
     private TextView pill(String t, int bg, int fg, View.OnClickListener l) {
         TextView b = tv(t, 16, fg, true);
         b.setGravity(Gravity.CENTER);
-        b.setMinHeight(dp(54));
+        b.setMinHeight(dp(52));
+        b.setPadding(dp(8), 0, dp(8), 0);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(bg, 100), null));
         b.setOnClickListener(l);
         return b;
@@ -71,19 +90,46 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    private LinearLayout card(LinearLayout root) {
+    private LinearLayout.LayoutParams weight(int sideMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(sideMargin), 0, dp(sideMargin), 0);
+        return lp;
+    }
+
+    private LinearLayout card(LinearLayout root, String title) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setBackground(round(cCard, 30));
         c.setPadding(dp(20), dp(16), dp(20), dp(18));
         root.addView(c, mp(10));
+        if (title != null) {
+            TextView t = tv(title, 17, cText, true);
+            t.setPadding(0, 0, 0, dp(10));
+            c.addView(t);
+        }
         return c;
+    }
+
+    private TextView caption(String t) {
+        TextView v = tv(t, 13, cSub, false);
+        v.setPadding(0, dp(8), 0, dp(6));
+        return v;
+    }
+
+    private String theme() {
+        String t = Prefs.get(this, "theme");
+        return t.isEmpty() ? "sys" : t;
     }
 
     @Override
     protected void onCreate(Bundle b) {
+        String th = theme();
+        boolean sysNight = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        night = "dark".equals(th) || ("sys".equals(th) && sysNight);
+        setTheme(night ? android.R.style.Theme_DeviceDefault_NoActionBar : android.R.style.Theme_DeviceDefault_Light_NoActionBar);
         super.onCreate(b);
-        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        L.d("앱 시작 v" + ver() + " (Android " + Build.VERSION.RELEASE + ", 테마 " + th + ")");
+
         cBg = night ? 0xFF000000 : 0xFFF6F6F6;
         cCard = night ? 0xFF1F1F1F : 0xFFFFFFFF;
         cText = night ? 0xFFFFFFFF : 0xFF111111;
@@ -91,23 +137,22 @@ public class MainActivity extends Activity {
         cFill = night ? 0xFF2E2E2E : 0xFFEDEDED;
         getWindow().setStatusBarColor(cBg);
         getWindow().setNavigationBarColor(cBg);
-        if (!night) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        getWindow().getDecorView().setSystemUiVisibility(night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(cBg);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
 
-        // One UI 스타일의 큰 제목 영역
         TextView title = tv("다원 플러그", 34, cText, true);
         title.setPadding(dp(8), dp(4), 0, dp(2));
         root.addView(title);
-        TextView sub = tv("스마트 플러그 B540W", 14, cSub, false);
-        sub.setPadding(dp(8), 0, 0, dp(6));
-        root.addView(sub);
+        devName = tv("스마트 플러그 B540W", 14, cSub, false);
+        devName.setPadding(dp(8), 0, 0, dp(6));
+        root.addView(devName);
 
         // 상태 카드
-        LinearLayout c1 = card(root);
+        LinearLayout c1 = card(root, null);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         state = tv("—", 18, cSub, true);
@@ -129,66 +174,56 @@ public class MainActivity extends Activity {
 
         msg = tv("", 13, cSub, false);
         msg.setTextIsSelectable(true);
-        msg.setPadding(dp(8), dp(4), dp(8), 0);
+        msg.setPadding(dp(8), dp(6), dp(8), 0);
         root.addView(msg);
 
-        // 제어 카드
-        LinearLayout c2 = card(root);
+        // 제어
+        LinearLayout c2 = card(root, null);
         LinearLayout row = new LinearLayout(this);
-        TextView on = pill("켜기", ACCENT, 0xFFFFFFFF, v -> power(true));
-        TextView off = pill("끄기", cFill, cText, v -> power(false));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(dp(4), 0, dp(4), 0);
-        row.addView(on, lp);
-        row.addView(off, lp);
+        row.addView(pill("켜기", ACCENT, 0xFFFFFFFF, v -> power(true)), weight(4));
+        row.addView(pill("끄기", cFill, cText, v -> power(false)), weight(4));
         c2.addView(row);
 
-        // 실시간 갱신 카드
-        LinearLayout c3 = card(root);
+        // 실시간 갱신
+        LinearLayout c3 = card(root, null);
         LinearLayout r1 = new LinearLayout(this);
         r1.setGravity(Gravity.CENTER_VERTICAL);
         r1.addView(tv("실시간 갱신", 17, cText, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         Switch sw = new Switch(this);
         sw.setChecked(!Prefs.flag(this, "nolive"));
-        sw.setOnCheckedChangeListener((c, v) -> { Prefs.putFlag(this, "nolive", !v); startLive(); });
+        sw.setOnCheckedChangeListener((c, v) -> { Prefs.putFlag(this, "nolive", !v); L.d("실시간 갱신 " + (v ? "켬" : "끔")); startLive(); });
         r1.addView(sw);
         c3.addView(r1);
-        TextView cap = tv("갱신 주기", 13, cSub, false);
-        cap.setPadding(0, dp(10), 0, dp(6));
-        c3.addView(cap);
+        c3.addView(caption("갱신 주기"));
         LinearLayout st = new LinearLayout(this);
         st.setGravity(Gravity.CENTER_VERTICAL);
-        TextView left = pill("◀", cFill, cText, v -> stepIv(-1));
-        TextView right = pill("▶", cFill, cText, v -> stepIv(1));
         ivText = tv("", 22, cText, true);
         ivText.setGravity(Gravity.CENTER);
-        st.addView(left, new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
+        st.addView(pill("◀", cFill, cText, v -> stepIv(-1)), new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
         st.addView(ivText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        st.addView(right, new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
+        st.addView(pill("▶", cFill, cText, v -> stepIv(1)), new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
         c3.addView(st);
         updateIv();
 
-        // 설정 카드
-        LinearLayout c4 = card(root);
-        c4.addView(tv("설정", 17, cText, true));
-        TextView lbl = tv("기기 ID (AIPM 앱 > 기기정보 > Did)", 13, cSub, false);
-        lbl.setPadding(0, dp(8), 0, dp(4));
-        c4.addView(lbl);
+        // 기기
+        LinearLayout c4 = card(root, "기기");
         dev = new EditText(this);
         dev.setSingleLine(true);
         dev.setTextSize(15);
         dev.setTextColor(cText);
+        dev.setHint("기기 ID (예: DAWONDNS-B540_W-…)");
+        dev.setHintTextColor(cSub);
         dev.setBackground(round(cFill, 18));
         dev.setPadding(dp(16), dp(12), dp(16), dp(12));
         dev.setText(Prefs.get(this, "dev"));
         c4.addView(dev);
-        c4.addView(pill("기기 ID 저장", cFill, cText, v -> {
-            Prefs.put(this, "dev", dev.getText().toString().trim());
+        LinearLayout dr = new LinearLayout(this);
+        dr.addView(pill("서버에서 불러오기", ACCENT, 0xFFFFFFFF, v -> loadDevices()), weight(4));
+        dr.addView(pill("직접 입력 저장", cFill, cText, v -> {
+            saveDev(dev.getText().toString().trim(), null);
             hideKb();
-            say("저장했어요");
-            startLive();
-        }), mp(10));
-
+        }), weight(4));
+        c4.addView(dr, mp(10));
         CheckBox inv = new CheckBox(this);
         inv.setText("켜기/끄기 값이 반대로 동작하면 체크");
         inv.setTextColor(cSub);
@@ -197,48 +232,43 @@ public class MainActivity extends Activity {
         inv.setOnCheckedChangeListener((c, v) -> Prefs.putFlag(this, "inv", v));
         c4.addView(inv, mp(6));
 
-        login = pill("로그인", cFill, cText, v -> {
-            if (Prefs.loggedIn(this)) {
-                Prefs.clearLogin(this);
-                CookieManager.getInstance().removeAllCookies(null);
-                updateLogin();
-                say("로그아웃했어요");
-            } else {
-                startActivity(new Intent(this, LoginActivity.class));
-            }
-        });
-        c4.addView(login, mp(6));
-        c4.addView(pill("AIPM 앱에서 로그인 값 가져오기 (루트)", cFill, cText, v -> importFromAipm()), mp(8));
-        TextView dl = tv("개발용: 공개 페이지 보기 (로그인 값은 보내지 않음)", 13, cSub, false);
-        dl.setPadding(0, dp(14), 0, dp(4));
-        c4.addView(dl);
-        urlIn = new EditText(this);
-        urlIn.setSingleLine(true);
-        urlIn.setTextSize(14);
-        urlIn.setTextColor(cText);
-        urlIn.setHint("/iot2/login/intro.opi");
-        urlIn.setHintTextColor(cSub);
-        urlIn.setBackground(round(cFill, 18));
-        urlIn.setPadding(dp(16), dp(10), dp(16), dp(10));
-        urlIn.setText(Prefs.get(this, "u"));
-        c4.addView(urlIn);
-        keyIn = new EditText(this);
-        keyIn.setSingleLine(true);
-        keyIn.setTextSize(14);
-        keyIn.setTextColor(cText);
-        keyIn.setHint("찾을 단어 (정규식, 비우면 앞부분 5000자)");
-        keyIn.setHintTextColor(cSub);
-        keyIn.setBackground(round(cFill, 18));
-        keyIn.setPadding(dp(16), dp(10), dp(16), dp(10));
-        keyIn.setText(Prefs.get(this, "k"));
-        c4.addView(keyIn, mp(6));
-        c4.addView(pill("가져오기", cFill, cText, v -> fetchPage()), mp(8));
-        c4.addView(pill("화면 메시지 복사", cFill, cText, v -> copyLog()), mp(8));
+        // 로그인
+        LinearLayout c5 = card(root, "로그인");
+        loginState = tv("", 14, cSub, false);
+        c5.addView(loginState);
+        c5.addView(pill("AIPM 앱에서 가져오기 (루트)", ACCENT, 0xFFFFFFFF, v -> importFromAipm()), mp(10));
+        LinearLayout lr = new LinearLayout(this);
+        lr.addView(pill("내보내기", cFill, cText, v -> exportLogin()), weight(4));
+        lr.addView(pill("불러오기", cFill, cText, v -> importFile()), weight(4));
+        c5.addView(lr, mp(8));
+        c5.addView(pill("로그아웃 (이 앱에서만 지움)", cFill, cText, v -> {
+            if (!Prefs.loggedIn(this)) { say("로그인 값이 없어요"); return; }
+            new AlertDialog.Builder(this).setMessage("이 앱에 저장된 로그인 값을 지울까요?\nAIPM 앱의 로그인은 그대로예요.")
+                    .setPositiveButton("지우기", (d, w) -> { Prefs.clearLogin(this); L.d("로그인 값 삭제"); updateLogin(); say("로그인 값을 지웠어요"); })
+                    .setNegativeButton("취소", null).show();
+        }), mp(8));
+        TextView warn = tv("내보낸 파일에는 로그인 토큰이 들어 있어요. 다른 사람과 공유하지 마세요.", 12, cSub, false);
+        warn.setPadding(0, dp(10), 0, 0);
+        c5.addView(warn);
 
-        dbg = tv("", 11, cSub, false);
-        dbg.setTextIsSelectable(true);
-        dbg.setPadding(dp(8), dp(12), dp(8), 0);
-        root.addView(dbg);
+        // 화면
+        LinearLayout c6 = card(root, "테마");
+        LinearLayout tr = new LinearLayout(this);
+        for (int i = 0; i < 3; i++) {
+            final String key = THEMES[i];
+            themeBtn[i] = pill(THEME_NAMES[i], cFill, cText, v -> setThemePref(key));
+            tr.addView(themeBtn[i], weight(3));
+        }
+        c6.addView(tr);
+        paintThemeButtons();
+
+        // 로그
+        LinearLayout c7 = card(root, "로그");
+        c7.addView(tv("문제가 생기면 로그를 복사해 보내 주세요. 아이디·토큰·이메일·이름은 기록하지 않아요.", 12, cSub, false));
+        LinearLayout gr = new LinearLayout(this);
+        gr.addView(pill("로그 복사", cFill, cText, v -> copyLog()), weight(4));
+        gr.addView(pill("로그 지우기", cFill, cText, v -> { L.clear(); L.d("로그 지움"); toast("로그를 지웠어요"); }), weight(4));
+        c7.addView(gr, mp(10));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(cBg);
@@ -246,13 +276,39 @@ public class MainActivity extends Activity {
         setContentView(sv);
     }
 
+    private String ver() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return "?"; }
+    }
+
+    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    // ───────── 테마 ─────────
+
+    private void paintThemeButtons() {
+        String cur = theme();
+        for (int i = 0; i < 3; i++) {
+            boolean sel = THEMES[i].equals(cur);
+            themeBtn[i].setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(sel ? ACCENT : cFill, 100), null));
+            themeBtn[i].setTextColor(sel ? 0xFFFFFFFF : cText);
+        }
+    }
+
+    private void setThemePref(String t) {
+        if (t.equals(theme())) return;
+        Prefs.put(this, "theme", t);
+        L.d("테마 → " + t);
+        recreate();
+    }
+
+    // ───────── 생명주기 / 실시간 갱신 ─────────
+
     @Override
     protected void onResume() {
         super.onResume();
         resumed = true;
         updateLogin();
-        if (!Prefs.loggedIn(this)) say("먼저 로그인하세요");
-        else if (Prefs.get(this, "dev").isEmpty()) say("기기 ID를 입력하고 저장하세요");
+        if (!Prefs.loggedIn(this)) say("로그인 값이 없어요. AIPM 앱에서 가져오거나 파일을 불러오세요");
+        else if (Prefs.get(this, "dev").isEmpty()) say("기기를 서버에서 불러오거나 ID를 입력하세요");
         startLive();
     }
 
@@ -264,7 +320,11 @@ public class MainActivity extends Activity {
         h.removeCallbacks(loop);
     }
 
-    private void updateLogin() { login.setText(Prefs.loggedIn(this) ? "로그아웃" : "로그인"); }
+    private void updateLogin() {
+        loginState.setText(Prefs.loggedIn(this) ? "로그인 값 있음" : "로그인 값 없음");
+        String n = Prefs.get(this, "devname");
+        devName.setText(n.isEmpty() ? "스마트 플러그 B540W" : n);
+    }
 
     private int ivIdx() {
         try { return Math.max(0, Math.min(IVS.length - 1, Integer.parseInt(Prefs.get(this, "iv")))); }
@@ -277,14 +337,18 @@ public class MainActivity extends Activity {
         int i = Math.max(0, Math.min(IVS.length - 1, ivIdx() + d));
         Prefs.put(this, "iv", String.valueOf(i));
         updateIv();
+        L.d("갱신 주기 " + IVS[i] + "초");
         startLive();
     }
 
-    /** 실시간 갱신을 (다시) 시작한다. 꺼져 있거나 화면이 안 보이면 멈춘다. */
     private void startLive() {
         h.removeCallbacks(loop);
         running = resumed && !Prefs.flag(this, "nolive");
         if (resumed) tick();
+    }
+
+    private String term() {
+        return android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
     }
 
     /** 장치에 최신 값 보고를 요청한 뒤 조회해 화면에 반영하고, 실시간이면 다음 갱신을 예약한다. */
@@ -293,12 +357,14 @@ public class MainActivity extends Activity {
         if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
         busy = true;
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
-        final String term = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        final String term = term();
         final long t0 = System.currentTimeMillis();
         new Thread(() -> {
+            Api.verbose = false;
             Api.readValues(id, auth, term, dv, true);
             try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
             final Api.Res r = Api.readValues(id, auth, term, dv, false);
+            Api.verbose = true;
             final String sum = r.ok() ? Api.readSummary(r.body) : "";
             runOnUiThread(() -> {
                 busy = false;
@@ -337,7 +403,9 @@ public class MainActivity extends Activity {
         if (e != null) energy.setText("누적  " + e);
         upd.setText(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA).format(new java.util.Date()) + " 갱신");
         msg.setText("");
-        dbg.setText(sum);
+        // 값이 바뀔 때만 로그에 남긴다.
+        String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + e;
+        if (!line.equals(lastShown)) { L.d("값 " + line); lastShown = line; }
     }
 
     private void hideKb() {
@@ -345,19 +413,30 @@ public class MainActivity extends Activity {
         im.hideSoftInputFromWindow(dev.getWindowToken(), 0);
     }
 
-    private void say(String s) { msg.setText(s); }
-
-    /** 화면에 보이는 안내 메시지와 디버그 줄(키 이름, true/false 값, 오류 문구)만 복사한다. 로그인 값은 들어 있지 않다. */
-    private void copyLog() {
-        String t = (msg.getText() + "\n" + dbg.getText()).trim();
-        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("log", t));
-        android.widget.Toast.makeText(this, t.isEmpty() ? "복사할 내용이 없어요" : "복사했어요", android.widget.Toast.LENGTH_SHORT).show();
+    private void say(String s) {
+        msg.setText(s);
+        if (s != null && !s.isEmpty()) L.d("안내: " + s);
     }
 
+    // ───────── 로그 ─────────
+
+    private void copyLog() {
+        String t = "DawonPlug v" + ver() + " / Android " + Build.VERSION.RELEASE + " / " + Build.MODEL
+                + "\n로그인 값: " + (Prefs.loggedIn(this) ? "있음" : "없음")
+                + ", 기기: " + (Prefs.get(this, "dev").isEmpty() ? "없음" : Prefs.get(this, "dev"))
+                + ", 실시간: " + (Prefs.flag(this, "nolive") ? "끔" : IVS[ivIdx()] + "초")
+                + "\n화면: " + msg.getText()
+                + "\n──── 로그 ────\n" + L.dump();
+        ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(ClipData.newPlainText("log", t));
+        toast("로그를 복사했어요");
+    }
+
+    // ───────── 제어 ─────────
+
     private boolean ready() {
-        if (!Prefs.loggedIn(this)) { say("먼저 로그인하세요"); return false; }
-        if (Prefs.get(this, "dev").isEmpty()) { say("기기 ID를 입력하고 저장하세요"); return false; }
+        if (!Prefs.loggedIn(this)) { say("로그인 값이 없어요"); return false; }
+        if (Prefs.get(this, "dev").isEmpty()) { say("기기를 먼저 정하세요"); return false; }
         return true;
     }
 
@@ -365,93 +444,156 @@ public class MainActivity extends Activity {
         if (!ready()) return;
         final boolean v = Prefs.flag(this, "inv") ? !on : on;
         say("보내는 중…");
+        L.d((on ? "켜기" : "끄기") + " 요청");
         new Thread(() -> {
             Api.Res r = Api.setPower(Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "dev"), v);
             runOnUiThread(() -> {
-                if (r.ok()) { say(on ? "켜기 요청 보냄" : "끄기 요청 보냄"); refreshLater(); }
+                if (r.ok()) { say(on ? "켜기 요청 보냄" : "끄기 요청 보냄"); h.postDelayed(this::startLive, 1500); }
                 else say(fail(r));
             });
         }).start();
     }
 
-    private static String httpGet(String u) throws Exception {
-        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
-        c.setConnectTimeout(10000);
-        c.setReadTimeout(15000);
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
-        java.io.InputStream is = c.getResponseCode() >= 400 ? c.getErrorStream() : c.getInputStream();
-        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
-        byte[] b = new byte[4096];
-        int n;
-        while (is != null && (n = is.read(b)) > 0) o.write(b, 0, n);
-        return o.toString("UTF-8");
+    // ───────── 기기 불러오기 ─────────
+
+    private void saveDev(String id, String name) {
+        if (id.isEmpty()) { say("기기 ID가 비어 있어요"); return; }
+        Prefs.put(this, "dev", id);
+        Prefs.put(this, "devname", name == null ? "" : name);
+        dev.setText(id);
+        L.d("기기 저장 " + id);
+        updateLogin();
+        say("기기를 저장했어요");
+        startLive();
     }
 
-    /** 공개 페이지를 받아 앞부분 또는 찾는 단어 주변만 보여준다. 로그인 값은 보내지 않는다. */
-    private void fetchPage() {
-        hideKb();
-        String in = urlIn.getText().toString().trim();
-        final String key = keyIn.getText().toString().trim();
-        Prefs.put(this, "u", in);
-        Prefs.put(this, "k", key);
-        if (in.isEmpty()) { say("주소를 입력하세요"); return; }
-        final String u = in.startsWith("http") ? in : "https://dawonai.com" + (in.startsWith("/") ? "" : "/") + in;
-        say("받는 중…");
+    /**
+     * 기기 목록을 서버에서 찾는다. 순서:
+     * 1) widget/get 에 빈 목록 → 2) AIPM 저장소(루트)에 있는 기기 ID → 3) AIPM 과 같은 웹 로그인 후 제품 목록 페이지.
+     */
+    private void loadDevices() {
+        if (!Prefs.loggedIn(this)) { say("로그인 값이 없어요"); return; }
+        say("기기 목록 찾는 중…");
+        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth");
+        final String term = term();
         new Thread(() -> {
-            StringBuilder out = new StringBuilder();
-            try {
-                String body = httpGet(u);
-                out.append(body.length()).append("자\n");
-                if (key.isEmpty()) {
-                    String t = body.replaceAll("\\s+", " ");
-                    out.append(t.length() > 5000 ? t.substring(0, 5000) + "…" : t);
-                } else {
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile(key, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(body);
-                    int n = 0, last = -1;
-                    while (m.find() && n < 25) {
-                        if (m.start() < last) continue;
-                        int st = Math.max(0, m.start() - 150), en = Math.min(body.length(), m.end() + 250);
-                        out.append("▶ ").append(body.substring(st, en).replaceAll("\\s+", " ")).append("\n");
-                        last = en;
-                        n++;
-                    }
-                    if (n == 0) out.append("일치 없음");
+            LinkedHashMap<String, String> list = Api.devicesByWidget(id, auth, "");
+            if (list.isEmpty()) {
+                java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
+                ids.addAll(devicesFromAipm());
+                if (ids.isEmpty()) ids.addAll(Api.devicesByWeb(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term));
+                if (!ids.isEmpty()) {
+                    StringBuilder b = new StringBuilder();
+                    for (String s : ids) b.append(s).append(',');
+                    list = Api.devicesByWidget(id, auth, b.toString());
+                    for (String s : ids) if (!list.containsKey(s)) list.put(s, "");
                 }
-            } catch (Exception e) {
-                out.append("오류 ").append(e.getClass().getSimpleName());
             }
-            final String res = out.toString();
-            runOnUiThread(() -> { say("완료 — 맨 아래 내용을 복사하세요"); dbg.setText(res); });
-        }).start();
-    }
-
-    private void refreshLater() {
-        h.postDelayed(this::startLive, 1500);
-    }
-
-    private void refresh() {
-        if (!ready()) return;
-        new Thread(() -> {
-            Api.Res r = Api.status(Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "dev"));
-            StringBuilder guess = new StringBuilder();
-            String summary = r.ok() ? Api.summarize(r.body, guess) : "";
+            final LinkedHashMap<String, String> res = list;
             runOnUiThread(() -> {
-                if (!r.ok()) { say(fail(r)); return; }
-                state.setText(guess.length() == 0 ? "?" : ("true".equals(guess.toString()) ? "켜짐" : "꺼짐"));
-                dbg.setText(summary);
+                if (res.isEmpty()) { say("서버에서 기기를 찾지 못했어요. 기기 ID를 직접 입력하세요"); return; }
+                if (res.size() == 1) {
+                    Map.Entry<String, String> e = res.entrySet().iterator().next();
+                    saveDev(e.getKey(), e.getValue());
+                    return;
+                }
+                final ArrayList<String> keys = new ArrayList<>(res.keySet());
+                String[] labels = new String[keys.size()];
+                for (int i = 0; i < keys.size(); i++) {
+                    String n = res.get(keys.get(i));
+                    labels[i] = (n == null || n.isEmpty() ? "" : n + "\n") + keys.get(i);
+                }
+                msg.setText("");
+                new AlertDialog.Builder(this).setTitle("기기 선택")
+                        .setItems(labels, (d, w) -> saveDev(keys.get(w), res.get(keys.get(w))))
+                        .setNegativeButton("취소", null).show();
             });
         }).start();
     }
 
-    /** su 로 명령 실행: [종료코드, 표준출력, 표준에러] */
+    /** 루트로 AIPM 저장소에서 기기 ID 모양의 값만 찾는다 (실패하면 빈 목록). */
+    private ArrayList<String> devicesFromAipm() {
+        ArrayList<String> out = new ArrayList<>();
+        try {
+            String xml = readAipmPrefs();
+            if (xml == null) return out;
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("DAWONDNS-[A-Za-z0-9_]+-[0-9A-Za-z]+").matcher(xml);
+            while (m.find()) if (!out.contains(m.group())) out.add(m.group());
+        } catch (Exception ignored) { }
+        L.d("AIPM 저장소의 기기 ID " + out.size() + "개");
+        return out;
+    }
+
+    // ───────── 로그인 값: 내보내기 / 불러오기 ─────────
+
+    private void exportLogin() {
+        if (!Prefs.loggedIn(this)) { say("내보낼 로그인 값이 없어요"); return; }
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, "dawonplug_login.json");
+        startActivityForResult(i, REQ_EXPORT);
+    }
+
+    private void importFile() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        startActivityForResult(i, REQ_IMPORT);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri u = data.getData();
+        if (req == REQ_EXPORT) {
+            try (OutputStream os = getContentResolver().openOutputStream(u, "wt")) {
+                JSONObject j = new JSONObject()
+                        .put("app", "DawonPlug").put("v", 1)
+                        .put("user_id", Prefs.get(this, "id")).put("sso_token", Prefs.get(this, "auth"))
+                        .put("email", Prefs.get(this, "email")).put("name", Prefs.get(this, "name"))
+                        .put("site", Prefs.get(this, "site"))
+                        .put("device_id", Prefs.get(this, "dev")).put("device_name", Prefs.get(this, "devname"));
+                os.write(j.toString(2).getBytes(StandardCharsets.UTF_8));
+                L.d("로그인 값 내보내기 성공");
+                say("내보냈어요. 파일을 안전하게 보관하세요");
+            } catch (Exception e) {
+                say("내보내기 실패 (" + e.getClass().getSimpleName() + ")");
+            }
+        } else if (req == REQ_IMPORT) {
+            try (InputStream is = getContentResolver().openInputStream(u)) {
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] b = new byte[4096];
+                int n;
+                while ((n = is.read(b)) > 0 && bo.size() < 65536) bo.write(b, 0, n);
+                JSONObject j = new JSONObject(bo.toString("UTF-8"));
+                String id = j.optString("user_id", ""), auth = j.optString("sso_token", "");
+                if (id.isEmpty() || auth.isEmpty()) { say("파일에 로그인 값이 없어요"); return; }
+                Prefs.put(this, "id", id);
+                Prefs.put(this, "auth", auth);
+                Prefs.put(this, "email", j.optString("email", ""));
+                Prefs.put(this, "name", j.optString("name", ""));
+                Prefs.put(this, "site", j.optString("site", ""));
+                String d = j.optString("device_id", "");
+                if (!d.isEmpty()) { Prefs.put(this, "dev", d); Prefs.put(this, "devname", j.optString("device_name", "")); dev.setText(d); }
+                L.d("로그인 값 불러오기 성공" + (d.isEmpty() ? "" : " (기기 포함)"));
+                updateLogin();
+                say("불러왔어요");
+                startLive();
+            } catch (Exception e) {
+                say("불러오기 실패: 올바른 파일이 아니에요 (" + e.getClass().getSimpleName() + ")");
+            }
+        }
+    }
+
+    // ───────── 루트로 AIPM 로그인 값 가져오기 ─────────
+
     private static String[] su(String cmd) throws Exception {
         return suArgs(new String[]{"su", "-c", cmd});
     }
 
-    /**
-     * 안드로이드 앱 데이터 격리 때문에 앱에서 실행한 su 는 다른 앱 폴더가 안 보이는 마운트 영역에서 돈다.
-     * 전체(마스터) 마운트 영역으로 들어가는 방법을 차례로 시도한다.
-     */
+    /** 앱에서 실행한 su 는 다른 앱 폴더가 안 보이는 마운트 영역에서 돌기 때문에, 전체 마운트 영역으로 들어가는 방법을 차례로 시도한다. */
     private static String[] suGlobal(String cmd) throws Exception {
         String[][] tries = {
                 {"su", "-M", "-c", cmd},
@@ -472,7 +614,7 @@ public class MainActivity extends Activity {
         Process p = Runtime.getRuntime().exec(argv);
         final java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
         Thread t = new Thread(() -> {
-            try (java.io.InputStream is = p.getErrorStream()) {
+            try (InputStream is = p.getErrorStream()) {
                 byte[] b = new byte[2048];
                 int n;
                 while ((n = is.read(b)) > 0) err.write(b, 0, n);
@@ -480,7 +622,7 @@ public class MainActivity extends Activity {
         });
         t.start();
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        try (java.io.InputStream is = p.getInputStream()) {
+        try (InputStream is = p.getInputStream()) {
             byte[] b = new byte[4096];
             int n;
             while ((n = is.read(b)) > 0) out.write(b, 0, n);
@@ -490,71 +632,75 @@ public class MainActivity extends Activity {
         return new String[]{String.valueOf(code), out.toString("UTF-8"), err.toString("UTF-8")};
     }
 
-    private static String firstLine(String s) {
-        s = s.trim();
-        int i = s.indexOf('\n');
-        return i > 0 ? s.substring(0, i) : s;
+    private String aipmPath = "";
+
+    /** AIPM 저장소(heritPreference.xml) 내용. 루트 거부·파일 없음이면 null. 내용은 로그에 남기지 않는다. */
+    private String readAipmPrefs() throws Exception {
+        String[] r1 = su("id");
+        if (!"0".equals(r1[0]) || !r1[1].contains("uid=0")) { L.d("루트 거부 (코드 " + r1[0] + ")"); return null; }
+        String[] f = suGlobal("ls /data/user/*/*/shared_prefs/heritPreference.xml /data/data/*/shared_prefs/heritPreference.xml 2>/dev/null");
+        String path = "";
+        for (String line : f[1].split("\\n")) {
+            line = line.trim();
+            if (line.isEmpty() || line.contains("com.bon.dawonplug")) continue;
+            if (path.isEmpty() || line.startsWith("/data/user/0/") || line.startsWith("/data/data/")) path = line;
+        }
+        aipmPath = path;
+        if (path.isEmpty()) { L.d("AIPM 저장소 없음"); return null; }
+        String[] r2 = suGlobal("cat " + path);
+        L.d("AIPM 저장소 읽기 코드 " + r2[0] + ", " + r2[1].length() + "자");
+        return "0".equals(r2[0]) ? r2[1] : null;
     }
 
-    /**
-     * 루트(su)로 AIPM 앱 저장소(heritPreference.xml)에서 로그인 값(sId, sAuth)만 읽어 이 앱 전용 저장소에 복사한다.
-     * 읽은 값은 화면에도 로그에도 남기지 않는다. 실패 원인 진단에는 키 이름과 오류 문구만 쓴다.
-     */
     private void importFromAipm() {
         say("가져오는 중… (루트 허용 창이 뜨면 허용)");
         new Thread(() -> {
             String result;
             try {
-                String[] r1 = su("id");
-                if (!"0".equals(r1[0]) || !r1[1].contains("uid=0")) {
-                    result = "루트가 거부됐어요 (코드 " + r1[0] + "). KernelSU에서 이 앱에 루트를 허용하고, 임시 루트가 켜져 있는지 확인하세요";
-                } else {
-                    // 패키지 이름을 가정하지 않고, heritPreference.xml 을 가진 앱을 찾는다 (다른 사용자 영역 포함)
-                    String[] f = suGlobal("ls /data/user/*/*/shared_prefs/heritPreference.xml /data/data/*/shared_prefs/heritPreference.xml 2>/dev/null");
-                    String path = "";
-                    for (String line : f[1].split("\\n")) {
-                        line = line.trim();
-                        if (line.isEmpty() || line.contains("com.bon.dawonplug")) continue;
-                        if (path.isEmpty() || line.startsWith("/data/user/0/") || line.startsWith("/data/data/")) path = line;
-                    }
-                    String[] r2 = path.isEmpty() ? new String[]{"1", "", ""} : suGlobal("cat " + path);
-                    if (path.isEmpty() || !"0".equals(r2[0])) {
-                        String[] r3 = su("pm list packages --user all 2>/dev/null | grep -iE 'aipm|dawon|herit|scentec|powermanager'");
-                        result = "AIPM 저장소(heritPreference.xml)를 찾지 못했어요\n관련 패키지: "
+                String xml = readAipmPrefs();
+                if (xml == null) {
+                    if (aipmPath.isEmpty()) {
+                        String[] r3 = su("pm list packages --user all 2>/dev/null | grep -iE 'aipm|dawon'");
+                        result = "AIPM 저장소를 찾지 못했어요. 루트 허용과 AIPM 설치를 확인하세요\n관련 패키지: "
                                 + (r3[1].trim().isEmpty() ? "없음" : r3[1].trim().replace("package:", "").replace('\n', ' '));
+                    } else result = "AIPM 저장소를 읽지 못했어요 (루트 허용을 확인하세요)";
+                } else {
+                    String id = pick(xml, "sId"), auth = pick(xml, "sAuth");
+                    if (id.isEmpty() || auth.isEmpty()) {
+                        result = "AIPM에 로그인 값이 없어요. AIPM에서 먼저 로그인하세요";
                     } else {
-                        String xml = r2[1];
-                        String id = pick(xml, "sId");
-                        String auth = pick(xml, "sAuth");
-                        if (id.isEmpty() || auth.isEmpty()) {
-                            java.util.regex.Matcher m = java.util.regex.Pattern.compile("name=\"([^\"]+)\"").matcher(xml);
-                            StringBuilder names = new StringBuilder();
-                            while (m.find() && names.length() < 300) names.append(m.group(1)).append(' ');
-                            result = "AIPM에 로그인 값이 비어 있어요 (sId " + (id.isEmpty() ? "없음" : "있음")
-                                    + ", sAuth " + (auth.isEmpty() ? "없음" : "있음") + ")\n저장된 키: " + names;
-                        } else {
-                            Prefs.put(this, "id", id);
-                            Prefs.put(this, "auth", auth);
-                            result = "가져왔어요";
-                        }
+                        Prefs.put(this, "id", id);
+                        Prefs.put(this, "auth", auth);
+                        Prefs.put(this, "email", pick(xml, "sEmail"));
+                        Prefs.put(this, "name", pick(xml, "sName"));
+                        Prefs.put(this, "site", pick(xml, "sSite"));
+                        L.d("AIPM 로그인 값 가져옴");
+                        result = "가져왔어요";
                     }
                 }
             } catch (Exception e) {
                 result = "su 실행 실패 (" + e.getClass().getSimpleName() + "). 루트(KernelSU)가 켜져 있는지 확인하세요";
             }
             final String m = result;
-            runOnUiThread(() -> { say(m); updateLogin(); });
+            runOnUiThread(() -> {
+                say(m);
+                updateLogin();
+                if (Prefs.loggedIn(this) && Prefs.get(this, "dev").isEmpty()) loadDevices();
+                else startLive();
+            });
         }).start();
     }
 
     private static String pick(String xml, String key) {
         java.util.regex.Matcher m = java.util.regex.Pattern
                 .compile("<string name=\"" + key + "\">([^<]*)</string>").matcher(xml);
-        return m.find() ? m.group(1).trim() : "";
+        if (!m.find()) return "";
+        return m.group(1).trim().replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"")
+                .replace("&apos;", "'").replace("&#39;", "'").replace("&amp;", "&");
     }
 
     private String fail(Api.Res r) {
-        if (r.code == 401 || r.code == 403) return "로그인이 만료됐어요. 로그아웃 후 다시 로그인하세요";
+        if (r.code == 401 || r.code == 403) return "로그인 값이 거부됐어요. AIPM에서 다시 로그인한 뒤 가져오세요";
         if (r.code > 0) return "서버 응답 오류 (" + r.code + ")";
         return "연결 실패 (" + r.err + ")";
     }

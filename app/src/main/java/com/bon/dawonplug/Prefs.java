@@ -13,5 +13,5 @@ final class Prefs {
     static boolean flag(Context c, String k) { return sp(c).getBoolean(k, false); }
     static void putFlag(Context c, String k, boolean v) { sp(c).edit().putBoolean(k, v).apply(); }
     static boolean loggedIn(Context c) { return !get(c, "id").isEmpty() && !get(c, "auth").isEmpty(); }
-    static void clearLogin(Context c) { sp(c).edit().remove("id").remove("auth").apply(); }
+    static void clearLogin(Context c) { sp(c).edit().remove("id").remove("auth").remove("email").remove("name").remove("site").apply(); }
 }

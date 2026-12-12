@@ -25,6 +25,7 @@ final class Api {
     private static Res post(String path, JSONObject json) {
         Res r = new Res();
         HttpURLConnection c = null;
+        long t0 = System.currentTimeMillis();
         try {
             c = (HttpURLConnection) new URL(BASE + path).openConnection();
             c.setConnectTimeout(8000);
@@ -49,7 +50,99 @@ final class Api {
         } finally {
             if (c != null) c.disconnect();
         }
+        if (!r.ok() || verbose) {
+            String p = path.replace("/api/v1/devices/", "");
+            L.d("API " + p + " → " + (r.code > 0 ? r.code : r.err) + " " + r.body.length() + "B " + (System.currentTimeMillis() - t0) + "ms" + (r.ok() ? "" : " " + meta(r.body)));
+        }
         return r;
+    }
+
+    /** 실시간 갱신처럼 자주 부르는 요청은 성공 시 로그를 남기지 않는다. */
+    static volatile boolean verbose = true;
+
+    /** 오류 응답에서 짧은 result/reason/message 문구만 뽑는다 (계정 값 제외). */
+    static String meta(String body) {
+        StringBuilder b = new StringBuilder();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"(result|reason|message|error|status)\"\\s*:\\s*\"([^\"]{0,60})\"").matcher(body == null ? "" : body);
+        while (m.find() && b.length() < 160) b.append(m.group(1)).append('=').append(m.group(2)).append(' ');
+        return b.toString().trim();
+    }
+
+    /** 계정에 등록된 기기 목록 (deviceId → 표시 이름). widget/get 에 빈 목록을 보내 전체가 오는지 시도한다. */
+    static java.util.LinkedHashMap<String, String> devicesByWidget(String id, String auth, String devs) {
+        java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+        Res r = status(id, auth, devs);
+        if (!r.ok()) return out;
+        try {
+            JSONObject root = new JSONObject(r.body);
+            JSONArray a = root.optJSONArray("result");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                JSONObject d = a.optJSONObject(i);
+                if (d == null) continue;
+                String did = d.optString("deviceId", "");
+                if (!did.isEmpty()) out.put(did, d.optString("displayName", ""));
+            }
+        } catch (Exception ignored) { }
+        L.d("기기 목록(widget/get \"" + (devs.isEmpty() ? "" : "…") + "\") " + out.size() + "개");
+        return out;
+    }
+
+    /** 웹 세션: AIPM 이 앱을 열 때마다 하는 것과 같은 loginAction 후 제품 목록 페이지에서 기기 ID를 찾는다. */
+    static java.util.LinkedHashSet<String> devicesByWeb(String id, String auth, String email, String name, String site, String term) {
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
+        String web = "https://dawonai.com";
+        try {
+            java.net.CookieManager cm = new java.net.CookieManager();
+            String form = "user_id=" + enc(id) + "&sso_token=" + enc(auth) + "&fcm_token=&terminal_id=" + enc(term)
+                    + "&os_type=Android&email=" + enc(email) + "&name=" + enc(name) + "&register=" + enc(site) + "&terminal_name=" + enc(android.os.Build.MODEL);
+            String res = http(web + "/iot2/member/loginAction.opi", form, cm);
+            String head = res.trim();
+            L.d("웹 로그인 응답: " + (head.length() > 12 ? head.substring(0, 12) + "…" : head));
+            if (!head.startsWith("Y") && !head.equals("T")) return out;
+            String page = http(web + "/iot2/product/productList.opi", null, cm);
+            java.util.regex.Matcher m = java.util.regex.Pattern.compile("DAWONDNS-[A-Za-z0-9_]+-[0-9A-Za-z]+").matcher(page);
+            while (m.find()) out.add(m.group());
+            L.d("제품 목록 페이지 " + page.length() + "자, 기기 " + out.size() + "개");
+        } catch (Exception e) {
+            L.d("웹 기기 목록 실패 " + e.getClass().getSimpleName());
+        }
+        return out;
+    }
+
+    private static String enc(String s) throws Exception { return java.net.URLEncoder.encode(s == null ? "" : s, "UTF-8"); }
+
+    private static String http(String u, String form, java.net.CookieManager cm) throws Exception {
+        URL url = new URL(u);
+        HttpURLConnection c = (HttpURLConnection) url.openConnection();
+        c.setInstanceFollowRedirects(false);
+        c.setConnectTimeout(8000);
+        c.setReadTimeout(12000);
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
+        java.util.List<java.net.HttpCookie> ck = cm.getCookieStore().get(url.toURI());
+        if (!ck.isEmpty()) {
+            StringBuilder b = new StringBuilder();
+            for (java.net.HttpCookie h : ck) b.append(h.getName()).append('=').append(h.getValue()).append("; ");
+            c.setRequestProperty("Cookie", b.toString());
+        }
+        if (form != null) {
+            c.setRequestMethod("POST");
+            c.setDoOutput(true);
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+            c.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            try (OutputStream os = c.getOutputStream()) { os.write(form.getBytes(StandardCharsets.UTF_8)); }
+        }
+        int code = c.getResponseCode();
+        cm.put(url.toURI(), c.getHeaderFields());
+        L.d("WEB " + url.getPath() + " → " + code);
+        InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream();
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        if (is != null) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
+        }
+        c.disconnect();
+        return bo.toString("UTF-8");
     }
 
     private static JSONObject account(String id, String auth) throws Exception {
