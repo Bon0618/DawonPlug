@@ -16,5 +16,5 @@ jobs:
           for u in ${{ inputs.urls }}; do
             echo "=== $u"
             curl -sS -m 30 -A "Mozilla/5.0 (Linux; Android 14) Chrome/120 Mobile" "https://dawonai.com$u" -o /tmp/p.txt -w "%{http_code} %{size_download}\n"
-            grep -oE ".{0,200}(${{ inputs.pattern }}).{0,400}" /tmp/p.txt | head -40
+            grep -oE ".{0,200}(${{ inputs.pattern }}).{0,400}" /tmp/p.txt | head -300
           done
