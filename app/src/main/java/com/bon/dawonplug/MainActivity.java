@@ -29,7 +29,7 @@ import android.widget.TextView;
 
 public class MainActivity extends Activity {
     private TextView state, watt, temp, energy, upd, msg, dbg, ivText, login;
-    private EditText dev;
+    private EditText dev, urlIn, keyIn;
     private int cBg, cCard, cText, cSub, cFill;
     private static final int ACCENT = 0xFF3E91FF;
     private static final int[] IVS = {2, 3, 5, 10, 15, 30, 60};
@@ -209,7 +209,30 @@ public class MainActivity extends Activity {
         });
         c4.addView(login, mp(6));
         c4.addView(pill("AIPM 앱에서 로그인 값 가져오기 (루트)", cFill, cText, v -> importFromAipm()), mp(8));
-        c4.addView(pill("로그인 페이지 분석 (개발용)", cFill, cText, v -> analyzeLogin()), mp(8));
+        TextView dl = tv("개발용: 공개 페이지 보기 (로그인 값은 보내지 않음)", 13, cSub, false);
+        dl.setPadding(0, dp(14), 0, dp(4));
+        c4.addView(dl);
+        urlIn = new EditText(this);
+        urlIn.setSingleLine(true);
+        urlIn.setTextSize(14);
+        urlIn.setTextColor(cText);
+        urlIn.setHint("/iot2/login/intro.opi");
+        urlIn.setHintTextColor(cSub);
+        urlIn.setBackground(round(cFill, 18));
+        urlIn.setPadding(dp(16), dp(10), dp(16), dp(10));
+        urlIn.setText(Prefs.get(this, "u"));
+        c4.addView(urlIn);
+        keyIn = new EditText(this);
+        keyIn.setSingleLine(true);
+        keyIn.setTextSize(14);
+        keyIn.setTextColor(cText);
+        keyIn.setHint("찾을 단어 (정규식, 비우면 앞부분 5000자)");
+        keyIn.setHintTextColor(cSub);
+        keyIn.setBackground(round(cFill, 18));
+        keyIn.setPadding(dp(16), dp(10), dp(16), dp(10));
+        keyIn.setText(Prefs.get(this, "k"));
+        c4.addView(keyIn, mp(6));
+        c4.addView(pill("가져오기", cFill, cText, v -> fetchPage()), mp(8));
         c4.addView(pill("화면 메시지 복사", cFill, cText, v -> copyLog()), mp(8));
 
         dbg = tv("", 11, cSub, false);
@@ -364,44 +387,41 @@ public class MainActivity extends Activity {
         return o.toString("UTF-8");
     }
 
-    /** 로그인 전 공개 페이지(중계 페이지)의 코드에서 인증 관련 줄만 뽑아 보여준다. 계정 값은 다루지 않는다. */
-    private void analyzeLogin() {
-        say("로그인 페이지 분석 중…");
+    /** 공개 페이지를 받아 앞부분 또는 찾는 단어 주변만 보여준다. 로그인 값은 보내지 않는다. */
+    private void fetchPage() {
+        hideKb();
+        String in = urlIn.getText().toString().trim();
+        final String key = keyIn.getText().toString().trim();
+        Prefs.put(this, "u", in);
+        Prefs.put(this, "k", key);
+        if (in.isEmpty()) { say("주소를 입력하세요"); return; }
+        final String u = in.startsWith("http") ? in : "https://dawonai.com" + (in.startsWith("/") ? "" : "/") + in;
+        say("받는 중…");
         new Thread(() -> {
             StringBuilder out = new StringBuilder();
             try {
-                String base = "https://dawonai.com";
-                java.util.ArrayList<String> pages = new java.util.ArrayList<>();
-                pages.add(base + "/iot2/login/loginRelay.opi");
-                pages.add(base + "/iot2");
-                java.util.regex.Pattern key = java.util.regex.Pattern.compile("(?i)google|oauth|redirect|client_?id|AndroidApp|sso|token|scope|response_type|state=|location\\.href");
-                java.util.HashSet<String> seen = new java.util.HashSet<>();
-                int lines = 0;
-                for (int i = 0; i < pages.size() && i < 8; i++) {
-                    String u = pages.get(i);
-                    if (!seen.add(u)) continue;
-                    String body;
-                    try { body = httpGet(u); } catch (Exception e) { out.append("[").append(u).append("] 실패 ").append(e.getClass().getSimpleName()).append("\n"); continue; }
-                    out.append("[").append(u.replace(base, "")).append("] ").append(body.length()).append("자\n");
-                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("<script[^>]+src=[\"']([^\"']+)[\"']").matcher(body);
-                    while (m.find()) {
-                        String src = new java.net.URL(new java.net.URL(u), m.group(1)).toString();
-                        if (src.startsWith(base) && !src.contains("jquery") && !src.contains("bootstrap")) pages.add(src);
+                String body = httpGet(u);
+                out.append(body.length()).append("자\n");
+                if (key.isEmpty()) {
+                    String t = body.replaceAll("\\s+", " ");
+                    out.append(t.length() > 5000 ? t.substring(0, 5000) + "…" : t);
+                } else {
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile(key, java.util.regex.Pattern.CASE_INSENSITIVE).matcher(body);
+                    int n = 0, last = -1;
+                    while (m.find() && n < 25) {
+                        if (m.start() < last) continue;
+                        int st = Math.max(0, m.start() - 150), en = Math.min(body.length(), m.end() + 250);
+                        out.append("▶ ").append(body.substring(st, en).replaceAll("\\s+", " ")).append("\n");
+                        last = en;
+                        n++;
                     }
-                    if (body.length() < 4000) { out.append(body.replaceAll("\\s+", " ")).append("\n"); continue; }
-                    for (String ln : body.split("\n")) {
-                        String t = ln.trim();
-                        if (t.length() > 3 && key.matcher(t).find() && lines < 70) {
-                            out.append(t.length() > 220 ? t.substring(0, 220) + "…" : t).append("\n");
-                            lines++;
-                        }
-                    }
+                    if (n == 0) out.append("일치 없음");
                 }
             } catch (Exception e) {
                 out.append("오류 ").append(e.getClass().getSimpleName());
             }
             final String res = out.toString();
-            runOnUiThread(() -> { say("분석 완료 — 아래 내용을 복사해 주세요"); dbg.setText(res); });
+            runOnUiThread(() -> { say("완료 — 맨 아래 내용을 복사하세요"); dbg.setText(res); });
         }).start();
     }
 
