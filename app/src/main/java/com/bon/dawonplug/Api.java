@@ -186,7 +186,7 @@ final class Api {
     }
 
     /** 웹 세션: AIPM 이 앱을 열 때마다 하는 것과 같은 loginAction 후 제품 목록 페이지에서 기기 ID를 찾는다. */
-    static LinkedHashSet<String> devicesByWeb(String id, String auth, String email, String name, String site, String term) {
+    static LinkedHashSet<String> devicesByWeb(String id, String auth, String email, String name, String site, String term, String savedDev) {
         LinkedHashSet<String> out = new LinkedHashSet<>();
         try {
             CookieManager cm = new CookieManager();
@@ -196,16 +196,20 @@ final class Api {
             String head = http(WEB + "/iot2/member/loginAction.opi", form, cm).trim();
             L.d("웹 로그인 응답: " + (head.length() > 12 ? head.substring(0, 12) + "…" : head));
             if (!head.startsWith("Y") && !head.equals("T")) return out;
-            String list = http(WEB + "/iot2/product/device_list.opi", "", cm);
+            String list = http(WEB + "/iot2/product/device_list.opi", null, cm);
+            if (list.trim().startsWith("<")) list = http(WEB + "/iot2/product/device_list.opi", "", cm);
             L.d("device_list 응답 " + list.length() + "자, 구조: " + shape(list));
             Matcher m = DEV_ID.matcher(list);
             while (m.find()) out.add(m.group());
             L.d("device_list 기기 " + out.size() + "개");
             if (verbose) {
                 String page = http(WEB + "/iot2/product/productList.opi", null, cm);
-                logContext(page, "Info\\.opi", 6);
-                for (String did : out) {
+                logContext(page, "Info\\.opi|location\\.href\\s*=|device_list\\.opi", 10);
+                LinkedHashSet<String> targets = new LinkedHashSet<>(out);
+                if (savedDev != null && !savedDev.isEmpty()) targets.add(savedDev);
+                for (String did : targets) {
                     String info = http(WEB + "/iot2/product/aiSmartPlugInfo.opi?devicesId=" + enc(did), null, cm);
+                    if (info.length() < 2000) info = http(WEB + "/iot2/product/aiSmartPlugInfo.opi?device_id=" + enc(did), null, cm);
                     L.d("상세 페이지 " + info.length() + "자");
                     logEndpoints(info);
                     // 실시간 값 수신 방식(웹소켓) 단서: 주소·연결·구독·메시지 처리 부분 주변만 남긴다.

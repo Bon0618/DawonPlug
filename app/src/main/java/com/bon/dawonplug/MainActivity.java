@@ -485,7 +485,7 @@ public class MainActivity extends Activity {
             if (list.isEmpty()) {
                 java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
                 ids.addAll(devicesFromAipm());
-                if (ids.isEmpty()) ids.addAll(Api.devicesByWeb(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term));
+                if (ids.isEmpty()) ids.addAll(Api.devicesByWeb(id, auth, Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site"), term, Prefs.get(this, "dev")));
                 if (!ids.isEmpty()) {
                     StringBuilder b = new StringBuilder();
                     for (String s : ids) b.append(s).append(',');
