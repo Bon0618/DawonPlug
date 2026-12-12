@@ -193,6 +193,7 @@ final class Api {
         String wsMessage, wsUri;
         /** 웹소켓 Origin (시험으로 통과한 값을 기억). */
         String origin = "https://dawonai.com";
+        boolean sendCookie = true, webviewUa, probed;
         /** 로그인 때 받은 기기 목록 응답 (기기 불러오기에 재사용). */
         String deviceList;
 
@@ -225,12 +226,15 @@ final class Api {
             ws.cm = cm;
             // 브라우저(AIPM 웹뷰)와 같은 순서: 기기 목록 → 제품 목록 화면 → 그 화면의 스크립트.
             // 서버는 제품 목록 화면을 열 때 웹소켓 인증 키를 만들어 스크립트에 넣어 준다.
-            ws.deviceList = http(WEB + "/iot2/product/device_list.opi", null, cm);
             String page = http(WEB + "/iot2/product/productList.opi", null, cm);
             String fn = http(WEB + "/iot2/js/functions-dev.opi", null, cm);
             // 페이지에 들어 있는 인증 값은 로그에서 가리도록 등록만 하고, 기록하지 않는다.
             Matcher u = URL_AUTH.matcher(fn);
-            while (u.find()) L.addSecret(u.group(1));
+            String urlAuth = null;
+            while (u.find()) { L.addSecret(u.group(1)); if (urlAuth == null) urlAuth = u.group(1); }
+            // 화면이 하는 그대로 getUrlAuth("/iot2/product/device_list.opi") 로 기기 목록을 부른다.
+            ws.deviceList = http(WEB + "/iot2/product/device_list.opi" + (urlAuth != null ? "?auth=" + urlAuth : ""), null, cm);
+            L.d("기기 목록 요청 (URL 인증 " + (urlAuth != null ? "포함" : "없음") + ")");
             Matcher m = WS_AUTH.matcher(fn);
             if (m.find()) {
                 String suf = m.group(1);
