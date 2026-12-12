@@ -164,36 +164,72 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** su 로 명령 실행: [종료코드, 표준출력, 표준에러] */
+    private static String[] su(String cmd) throws Exception {
+        Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+        final java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
+        Thread t = new Thread(() -> {
+            try (java.io.InputStream is = p.getErrorStream()) {
+                byte[] b = new byte[2048];
+                int n;
+                while ((n = is.read(b)) > 0) err.write(b, 0, n);
+            } catch (Exception ignored) { }
+        });
+        t.start();
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.io.InputStream is = p.getInputStream()) {
+            byte[] b = new byte[4096];
+            int n;
+            while ((n = is.read(b)) > 0) out.write(b, 0, n);
+        }
+        int code = p.waitFor();
+        t.join(1000);
+        return new String[]{String.valueOf(code), out.toString("UTF-8"), err.toString("UTF-8")};
+    }
+
+    private static String firstLine(String s) {
+        s = s.trim();
+        int i = s.indexOf('\n');
+        return i > 0 ? s.substring(0, i) : s;
+    }
+
     /**
-     * 루트(su)가 있으면 AIPM 앱 저장소에서 로그인 값(sId, sAuth)만 읽어 이 앱 전용 저장소에 복사한다.
-     * 읽은 내용은 화면에도 로그에도 남기지 않는다.
+     * 루트(su)로 AIPM 앱 저장소(heritPreference.xml)에서 로그인 값(sId, sAuth)만 읽어 이 앱 전용 저장소에 복사한다.
+     * 읽은 값은 화면에도 로그에도 남기지 않는다. 실패 원인 진단에는 키 이름과 오류 문구만 쓴다.
      */
     private void importFromAipm() {
         say("가져오는 중… (루트 허용 창이 뜨면 허용)");
         new Thread(() -> {
             String result;
             try {
-                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c",
-                        "cat /data/data/com.dawon.aipm/shared_prefs/*.xml"});
-                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                try (java.io.InputStream is = p.getInputStream()) {
-                    byte[] buf = new byte[4096];
-                    int n;
-                    while ((n = is.read(buf)) > 0) bo.write(buf, 0, n);
-                }
-                p.waitFor();
-                String xml = bo.toString("UTF-8");
-                String id = pick(xml, "sId");
-                String auth = pick(xml, "sAuth");
-                if (id.isEmpty() || auth.isEmpty()) {
-                    result = "AIPM에 로그인된 값이 없어요. AIPM에 로그인한 상태인지 확인하세요";
+                String[] r1 = su("id");
+                if (!"0".equals(r1[0]) || !r1[1].contains("uid=0")) {
+                    result = "루트가 거부됐어요 (코드 " + r1[0] + "). KernelSU에서 이 앱에 루트를 허용하고, 임시 루트가 켜져 있는지 확인하세요";
                 } else {
-                    Prefs.put(this, "id", id);
-                    Prefs.put(this, "auth", auth);
-                    result = "가져왔어요";
+                    String[] r2 = su("cat /data/data/com.dawon.aipm/shared_prefs/heritPreference.xml");
+                    if (!"0".equals(r2[0])) {
+                        String[] r3 = su("ls /data/data | grep -i dawon");
+                        result = "AIPM 저장소를 읽지 못했어요 (" + firstLine(r2[2]) + ")\n설치된 dawon 앱: "
+                                + (r3[1].trim().isEmpty() ? "없음" : r3[1].trim().replace('\n', ' '));
+                    } else {
+                        String xml = r2[1];
+                        String id = pick(xml, "sId");
+                        String auth = pick(xml, "sAuth");
+                        if (id.isEmpty() || auth.isEmpty()) {
+                            java.util.regex.Matcher m = java.util.regex.Pattern.compile("name=\"([^\"]+)\"").matcher(xml);
+                            StringBuilder names = new StringBuilder();
+                            while (m.find() && names.length() < 300) names.append(m.group(1)).append(' ');
+                            result = "AIPM에 로그인 값이 비어 있어요 (sId " + (id.isEmpty() ? "없음" : "있음")
+                                    + ", sAuth " + (auth.isEmpty() ? "없음" : "있음") + ")\n저장된 키: " + names;
+                        } else {
+                            Prefs.put(this, "id", id);
+                            Prefs.put(this, "auth", auth);
+                            result = "가져왔어요";
+                        }
+                    }
                 }
             } catch (Exception e) {
-                result = "루트를 쓸 수 없어요 (KernelSU 루트 확인)";
+                result = "su 실행 실패 (" + e.getClass().getSimpleName() + "). 루트(KernelSU)가 켜져 있는지 확인하세요";
             }
             final String m = result;
             runOnUiThread(() -> { say(m); updateLogin(); });
