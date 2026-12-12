@@ -167,17 +167,12 @@ public class MainActivity extends Activity {
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dev = Prefs.get(this, "dev");
         final String term = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
         new Thread(() -> {
+            // 장치에 최신 값 보고를 요청한 뒤 서버 저장값을 조회한다.
+            Api.readValues(id, auth, term, dev, true);
+            try { Thread.sleep(2500); } catch (InterruptedException ignored) { }
             Api.Res r = Api.readValues(id, auth, term, dev, false);
             String sum = r.ok() ? Api.readSummary(r.body) : "";
-            String via = "조회";
-            if (!r.ok() || sum.startsWith("값 없음")) {
-                // 저장된 값이 없으면 장치에 보고를 요청한 뒤 다시 조회한다.
-                Api.readValues(id, auth, term, dev, true);
-                try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
-                r = Api.readValues(id, auth, term, dev, false);
-                sum = r.ok() ? Api.readSummary(r.body) : "";
-                via = "요청 후 조회";
-            }
+            String via = "요청 후 조회";
             final Api.Res rr = r;
             final String s2 = sum, v2 = via;
             runOnUiThread(() -> {

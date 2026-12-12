@@ -87,7 +87,13 @@ final class Api {
         }
     }
 
-    private static final String[] PATHS = {"/100/0/11", "/100/0/21", "/100/0/31"};
+    private static final String[] PATHS = makePaths();
+
+    private static String[] makePaths() {
+        String[] a = new String[60];
+        for (int i = 0; i < 60; i++) a[i] = "/100/0/" + (i + 1);
+        return a;
+    }
 
     /**
      * 장치 값 읽기 (AIPM 등록 확인과 같은 형식: o="r" 로 /100/0/11, 21, 31 을 요청).
