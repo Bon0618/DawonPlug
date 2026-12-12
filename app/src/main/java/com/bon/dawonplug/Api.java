@@ -204,12 +204,16 @@ final class Api {
             L.d("device_list 기기 " + out.size() + "개");
             if (verbose) {
                 String page = http(WEB + "/iot2/product/productList.opi", null, cm);
-                logContext(page, "Info\\.opi|location\\.href\\s*=|device_list\\.opi", 10);
+                logContext(page, "Info\\.opi|Info\\b|goDetail|goDevice|detail|function getUrlAuth|\\+\\s*['\"]\\.opi", 16);
                 LinkedHashSet<String> targets = new LinkedHashSet<>(out);
                 if (savedDev != null && !savedDev.isEmpty()) targets.add(savedDev);
                 for (String did : targets) {
-                    String info = http(WEB + "/iot2/product/aiSmartPlugInfo.opi?devicesId=" + enc(did), null, cm);
-                    if (info.length() < 2000) info = http(WEB + "/iot2/product/aiSmartPlugInfo.opi?device_id=" + enc(did), null, cm);
+                    String info = "";
+                    for (String path : new String[]{"/iot2/aiSmartPlug/aiSmartPlugInfo.opi", "/iot2/smartPlug/aiSmartPlugInfo.opi",
+                            "/iot2/product/aiSmartPlug/aiSmartPlugInfo.opi", "/iot2/device/aiSmartPlugInfo.opi", "/iot2/aiSmartPlugInfo.opi"}) {
+                        info = http(WEB + path + "?devicesId=" + enc(did), null, cm);
+                        if (info.length() > 2000) break;
+                    }
                     L.d("상세 페이지 " + info.length() + "자");
                     logEndpoints(info);
                     // 실시간 값 수신 방식(웹소켓) 단서: 주소·연결·구독·메시지 처리 부분 주변만 남긴다.
