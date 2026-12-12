@@ -390,6 +390,7 @@ public class MainActivity extends Activity {
                         else if (!src.startsWith("http")) src = base + "/login/" + src;
                         if (src.startsWith(base) && !src.contains("jquery") && !src.contains("bootstrap")) pages.add(src);
                     }
+                    if (body.length() < 4000) { out.append(body.replaceAll("\\s+", " ")).append("\n"); continue; }
                     for (String ln : body.split("\n")) {
                         String t = ln.trim();
                         if (t.length() > 3 && key.matcher(t).find() && lines < 70) {
