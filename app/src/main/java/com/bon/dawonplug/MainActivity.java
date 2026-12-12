@@ -75,6 +75,17 @@ public class MainActivity extends Activity {
     private static final String[] TGTS = {"hour", "day", "month", "year"};
     private String chartDiv = "POWER", chartTgt = "hour";
     private boolean chartLoading;
+
+    // ───── 구간 사용량 측정 ─────
+    // 정확한 값: 플러그 누적 전력량(/100/0/21, kWh) 시작·종료 차이. 진행 중 표시: 마지막 누적값 + 그 뒤 실시간 W 적분.
+    private TextView mUsage, mInfo, mLast;
+    private TextView mBtn;
+    private double mCounter = -1;      // 마지막으로 받은 누적값 (kWh)
+    private double mIntegWh;           // 그 뒤로 실시간 W 를 적분한 값 (Wh)
+    private double mLastW = -1;        // 마지막 실시간 W
+    private long mLastWAt;             // 그 W 를 받은 시각
+    private final Runnable mTicker = this::measureTick;
+    private final Runnable mCounterPoll = this::pollCounter;
     /** 탭을 오갈 때 같은 그래프를 다시 받지 않도록 1분 동안 기억한다 (전력/요금 × 기간 최대 8개). */
     private final java.util.HashMap<String, Api.Chart> chartCache = new java.util.HashMap<>();
     private final java.util.HashMap<String, Long> chartAt = new java.util.HashMap<>();
@@ -255,6 +266,24 @@ public class MainActivity extends Activity {
         msg.setVisibility(View.GONE);
         c1.addView(msg, mp(10));
 
+        // 구간 사용량 측정
+        LinearLayout cm = foldCard(root, "구간 측정", "measure", true);
+        LinearLayout mr = new LinearLayout(this);
+        mr.setGravity(Gravity.CENTER_VERTICAL);
+        mUsage = tv("— Wh", 30, cText, false);
+        mUsage.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        mr.addView(mUsage, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        mInfo = tv("", 13, cSub, false);
+        mInfo.setGravity(Gravity.END);
+        mr.addView(mInfo);
+        cm.addView(mr);
+        mBtn = pill("측정 시작", ACCENT, 0xFFFFFFFF, v -> toggleMeasure());
+        cm.addView(mBtn, mp(10));
+        mLast = tv("", 12, cSub, false);
+        mLast.setPadding(0, dp(8), 0, 0);
+        cm.addView(mLast);
+        paintMeasure();
+
         // 사용량 그래프 (원본 상세 화면과 같은 구성: 요금/전력, Hour/Day/Month/Year)
         LinearLayout cg = card(root, null);
         LinearLayout gh = new LinearLayout(this);
@@ -431,6 +460,7 @@ public class MainActivity extends Activity {
         else if (Prefs.get(this, "dev").isEmpty()) say("기기를 서버에서 불러오거나 ID를 입력하세요");
         startLive();
         loadChart();
+        if (measuring()) { mLastW = -1; h.post(mTicker); h.post(mCounterPoll); }
     }
 
     @Override
@@ -440,6 +470,10 @@ public class MainActivity extends Activity {
         running = false;
         h.removeCallbacks(loop);
         h.removeCallbacks(wsRetry);
+        h.removeCallbacks(mTicker);
+        h.removeCallbacks(mCounterPoll);
+        flushInteg();
+        mLastW = -1;
         live.close();
     }
 
@@ -543,7 +577,7 @@ public class MainActivity extends Activity {
         lastWsWatt = System.currentTimeMillis();
         String w = opt(j, "value_watt"), wh = opt(j, "value_watth"), t = opt(j, "value_product_temp"),
                 p = opt(j, "value_power"), cs = opt(j, "conn_status");
-        if (w != null) setWatt(w);
+        if (w != null) { setWatt(w); onLiveWatt(w); }
         if (wh != null) energy.setText("사용량  " + fmtKwh(wh) + " kWh");
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
         if (p != null) {
@@ -653,6 +687,156 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("log", t));
         toast("로그를 복사했어요");
+    }
+
+    // ───────── 구간 사용량 측정 ─────────
+
+    private boolean measuring() { return !Prefs.get(this, "m_t0").isEmpty(); }
+
+    private static double num(String v) {
+        try { return Double.parseDouble(v); } catch (Exception e) { return -1; }
+    }
+
+    /** Wh 표시: 1 kWh 미만은 Wh, 그 이상은 kWh. */
+    private static String fmtWh(double wh) {
+        if (wh < 0) return "— Wh";
+        if (wh >= 1000) return String.format(java.util.Locale.US, "%.2f kWh", wh / 1000);
+        return String.format(java.util.Locale.US, wh < 10 ? "%.1f Wh" : "%.0f Wh", wh);
+    }
+
+    private static String fmtDur(long ms) {
+        long s = ms / 1000, hh = s / 3600, mm = (s % 3600) / 60, ss = s % 60;
+        return hh > 0 ? String.format(java.util.Locale.US, "%d:%02d:%02d", hh, mm, ss) : String.format(java.util.Locale.US, "%d:%02d", mm, ss);
+    }
+
+    private void paintMeasure() {
+        boolean on = measuring();
+        mBtn.setText(on ? "측정 종료" : "측정 시작");
+        mBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(on ? 0xFFE5484D : ACCENT, 100), null));
+        mLast.setText(Prefs.get(this, "m_last"));
+        if (!on) { mUsage.setText(Prefs.get(this, "m_last").isEmpty() ? "— Wh" : Prefs.get(this, "m_lastwh")); mInfo.setText(""); }
+    }
+
+    /** 실시간 W 를 받을 때마다, 직전 W 가 유지된 시간만큼 적분한다 (측정 중이고 앱이 보일 때만). */
+    private void onLiveWatt(String w) {
+        if (!measuring()) return;
+        double v = num(w);
+        if (v < 0) return;
+        flushInteg();
+        mLastW = v;
+        mLastWAt = System.currentTimeMillis();
+        double max = num(Prefs.get(this, "m_max"));
+        if (v > max) Prefs.put(this, "m_max", String.valueOf(v));
+    }
+
+    private void flushInteg() {
+        if (mLastW >= 0) {
+            long now = System.currentTimeMillis();
+            mIntegWh += mLastW * (now - mLastWAt) / 3600000.0;
+            mLastWAt = now;
+        }
+    }
+
+    /** 지금까지 사용량 추정 (Wh): 누적값 차이 + 그 뒤 적분 + 진행 중인 구간. */
+    private double currentWh() {
+        double e0 = num(Prefs.get(this, "m_e0"));
+        double base = mCounter >= 0 && e0 >= 0 ? Math.max(0, (mCounter - e0) * 1000) : 0;
+        double partial = mLastW >= 0 ? mLastW * (System.currentTimeMillis() - mLastWAt) / 3600000.0 : 0;
+        return base + mIntegWh + partial;
+    }
+
+    private void measureTick() {
+        if (!measuring() || !resumed) return;
+        long t0 = Long.parseLong(Prefs.get(this, "m_t0"));
+        long el = System.currentTimeMillis() - t0;
+        double wh = currentWh();
+        mUsage.setText(fmtWh(wh));
+        double avg = el > 0 ? wh / (el / 3600000.0) : 0;
+        double max = num(Prefs.get(this, "m_max"));
+        mInfo.setText("경과 " + fmtDur(el) + "\n평균 " + fmtWatt(String.valueOf(avg)) + " W"
+                + (max > 0 ? "\n최대 " + fmtWatt(String.valueOf(max)) + " W" : ""));
+        h.postDelayed(mTicker, 1000);
+    }
+
+    /** 측정 중에는 1분마다 플러그 누적값을 받아 기준을 맞춘다 (실시간 적분의 오차를 줄임). */
+    private void pollCounter() {
+        if (!measuring() || !resumed) return;
+        readCounter(v -> {
+            if (v >= 0 && v != mCounter) {
+                flushInteg();
+                mCounter = v;
+                mIntegWh = 0;
+            }
+            h.postDelayed(mCounterPoll, 60000);
+        });
+    }
+
+    private interface CounterCb { void got(double kwh); }
+
+    /** 서버에 저장된 플러그 누적 전력량(kWh)을 한 번 조회한다. 실패하면 -1. */
+    private void readCounter(CounterCb cb) {
+        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
+        final String term = term();
+        BG.execute(() -> {
+            Api.Res r = Api.readValues(id, auth, term, dv, false);
+            double v = r.ok() ? num(Api.parseValues(r.body).energy) : -1;
+            runOnUiThread(() -> cb.got(v));
+        });
+    }
+
+    private void toggleMeasure() {
+        if (!ready()) return;
+        if (!measuring()) {
+            say("측정 시작하는 중…");
+            readCounter(v -> {
+                if (v < 0) { say("누적 전력량을 받지 못해 시작하지 못했어요"); return; }
+                Prefs.put(this, "m_t0", String.valueOf(System.currentTimeMillis()));
+                Prefs.put(this, "m_e0", String.valueOf(v));
+                Prefs.put(this, "m_max", "0");
+                mCounter = v;
+                mIntegWh = 0;
+                mLastW = -1;
+                String cur = watt.getText().toString().replace(" W", "").trim();
+                if (num(cur) >= 0) { mLastW = num(cur); mLastWAt = System.currentTimeMillis(); }
+                L.d("구간 측정 시작 (누적 " + v + " kWh)");
+                say("측정을 시작했어요");
+                paintMeasure();
+                h.removeCallbacks(mTicker);
+                h.post(mTicker);
+                h.postDelayed(mCounterPoll, 60000);
+            });
+        } else {
+            say("측정 끝내는 중…");
+            flushInteg();
+            final double est = currentWh();
+            readCounter(v -> {
+                long t0 = Long.parseLong(Prefs.get(this, "m_t0"));
+                long t1 = System.currentTimeMillis();
+                double e0 = num(Prefs.get(this, "m_e0"));
+                double exact = v >= 0 && e0 >= 0 ? (v - e0) * 1000 : -1;
+                // 플러그 누적값은 보고 주기 때문에 늦게 반영될 수 있어, 아직 안 올랐으면 실시간 추정값을 쓴다.
+                boolean useExact = exact > 0 || (exact == 0 && est < 1);
+                double wh = useExact ? exact : est;
+                double hours = (t1 - t0) / 3600000.0;
+                double max = num(Prefs.get(this, "m_max"));
+                java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.KOREA);
+                String last = "지난 측정  " + f.format(new java.util.Date(t0)) + " ~ " + f.format(new java.util.Date(t1))
+                        + " (" + fmtDur(t1 - t0) + ")\n" + fmtWh(wh) + (useExact ? " (플러그 계량)" : " (실시간 추정)")
+                        + " · 평균 " + fmtWatt(String.valueOf(hours > 0 ? wh / hours : 0)) + " W"
+                        + (max > 0 ? " · 최대 " + fmtWatt(String.valueOf(max)) + " W" : "");
+                Prefs.put(this, "m_last", last);
+                Prefs.put(this, "m_lastwh", fmtWh(wh));
+                Prefs.put(this, "m_t0", "");
+                Prefs.put(this, "m_e0", "");
+                h.removeCallbacks(mTicker);
+                h.removeCallbacks(mCounterPoll);
+                mLastW = -1;
+                mIntegWh = 0;
+                L.d("구간 측정 끝: " + fmtWh(wh) + (useExact ? " 계량" : " 추정") + ", 추정 " + fmtWh(est));
+                say("측정을 끝냈어요");
+                paintMeasure();
+            });
+        }
     }
 
     // ───────── 사용량 그래프 ─────────
