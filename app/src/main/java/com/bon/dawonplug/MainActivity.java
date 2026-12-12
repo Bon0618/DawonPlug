@@ -64,6 +64,8 @@ public class MainActivity extends Activity {
     private int wsFails;
     private long lastWsWatt;
     private final Runnable wsRetry = this::startWs;
+    private LinearLayout rootView;
+    private boolean probing;
 
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
@@ -152,6 +154,7 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         LinearLayout root = new LinearLayout(this);
+        rootView = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(cBg);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
@@ -261,6 +264,7 @@ public class MainActivity extends Activity {
         gr.addView(pill("로그 복사", cFill, cText, v -> copyLog()), weight(4));
         gr.addView(pill("로그 지우기", cFill, cText, v -> { L.clear(); L.d("로그 지움"); toast("로그를 지웠어요"); }), weight(4));
         c7.addView(gr, mp(10));
+        c7.addView(pill("원본 차트 분석 (60초, 임시)", cFill, cText, v -> runProbe()), mp(8));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(cBg);
@@ -510,6 +514,21 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("log", t));
         toast("로그를 복사했어요");
+    }
+
+    // ───────── (임시) 원본 차트 분석 ─────────
+
+    private void runProbe() {
+        if (probing) { toast("이미 분석 중이에요"); return; }
+        if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) { say("로그인 값과 기기가 필요해요"); return; }
+        probing = true;
+        say("원본 차트 분석 중… 60초 동안 앱을 화면에 띄워 두세요");
+        String[] lg = {Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site")};
+        new OrigProbe(this, Prefs.get(this, "dev"), term(), lg).run(rootView, 60, () -> {
+            probing = false;
+            say("원본 차트 분석 완료 — \"로그 복사\"를 눌러 보내 주세요");
+            toast("원본 차트 분석 완료");
+        });
     }
 
     // ───────── 제어 ─────────
