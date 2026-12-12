@@ -44,11 +44,8 @@ final class Live {
         Request.Builder rb = new Request.Builder().url(sess.wsUri != null ? sess.wsUri : URL);
         if (sess.origin != null) rb.header("Origin", sess.origin);
         String ck = sess.cookieHeader();
-        if (sess.sendCookie && !ck.isEmpty()) rb.header("Cookie", ck);
-        if (sess.webviewUa) {
-            rb.header("User-Agent", "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36");
-            rb.header("X-Requested-With", "com.dawon.aipm");
-        } else rb.header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
+        if (!ck.isEmpty()) rb.header("Cookie", ck);
+        rb.header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
         Request req = rb.build();
         L.d("웹소켓 접속 시도");
         ws = CLIENT.newWebSocket(req, new WebSocketListener() {
@@ -56,7 +53,7 @@ final class Live {
             public void onOpen(WebSocket w, Response r) {
                 open = true;
                 L.d("웹소켓 연결됨 (" + r.code() + ")");
-                L.d("첫 메시지 보냄 (" + (sess.wsMessage != null ? "페이지 형식" : "조립 형식") + ", " + first.length() + "자)");
+                L.d("첫 메시지 보냄 (" + first.length() + "자)");
                 w.send(first);
                 l.onState(true, "연결됨");
             }
@@ -84,7 +81,7 @@ final class Live {
 
             @Override
             public void onClosing(WebSocket w, int code, String reason) {
-                L.d("서버가 닫음 " + code + (reason == null || reason.isEmpty() ? "" : " 사유: " + reason) + ", 받은 메시지 " + msgCount + "개");
+                L.d("연결 닫힘 요청 " + code + (reason == null || reason.isEmpty() ? "" : " 사유: " + reason) + ", 받은 메시지 " + msgCount + "개");
                 w.close(1000, null);
             }
 
@@ -102,28 +99,6 @@ final class Live {
                 l.onState(false, "실패");
             }
         });
-    }
-
-    /** 주어진 메시지로 짧게 접속해 결과만 돌려준다 (교차 시험용, 작업 스레드에서 호출). */
-    static String quickTest(Api.WebSession sess, String message) {
-        final String[] end = {"응답 없음(유지됨)"};
-        final java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
-        final long t0 = System.currentTimeMillis();
-        Request.Builder rb = new Request.Builder().url(URL).header("Origin", "https://dawonai.com")
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36");
-        if (sess != null) {
-            String ck = sess.cookieHeader();
-            if (!ck.isEmpty()) rb.header("Cookie", ck);
-        }
-        WebSocket w = CLIENT.newWebSocket(rb.build(), new WebSocketListener() {
-            @Override public void onOpen(WebSocket ws, Response r) { ws.send(message); }
-            @Override public void onMessage(WebSocket ws, String t) { end[0] = "메시지 받음"; done.countDown(); }
-            @Override public void onClosing(WebSocket ws, int c, String r) { end[0] = "닫힘 " + c + " (" + (System.currentTimeMillis() - t0) + "ms)"; done.countDown(); }
-            @Override public void onFailure(WebSocket ws, Throwable t, Response r) { end[0] = "실패 " + t.getClass().getSimpleName(); done.countDown(); }
-        });
-        try { done.await(6, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
-        w.close(1000, null);
-        return end[0];
     }
 
     void close() {

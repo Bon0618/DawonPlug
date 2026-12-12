@@ -64,8 +64,7 @@ public class MainActivity extends Activity {
     private int wsFails;
     private long lastWsWatt;
     private final Runnable wsRetry = this::startWs;
-    private LinearLayout rootView;
-    private boolean comparing;
+
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
 
@@ -153,7 +152,6 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
         LinearLayout root = new LinearLayout(this);
-        rootView = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(cBg);
         root.setPadding(dp(16), dp(8), dp(16), dp(24));
@@ -283,7 +281,6 @@ public class MainActivity extends Activity {
         gr.addView(pill("로그 복사", cFill, cText, v -> copyLog()), weight(4));
         gr.addView(pill("로그 지우기", cFill, cText, v -> { L.clear(); L.d("로그 지움"); toast("로그를 지웠어요"); }), weight(4));
         c7.addView(gr, mp(10));
-        c7.addView(pill("원본 비교 실행 (40초)", cFill, cText, v -> runCompare()), mp(8));
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(cBg);
@@ -375,7 +372,7 @@ public class MainActivity extends Activity {
     /** AIPM 과 같은 웹소켓 실시간 수신을 시작한다. 실패하면 점점 길게 기다렸다 다시 시도한다. */
     private void startWs() {
         h.removeCallbacks(wsRetry);
-        if (!running || live.isOpen() || wsConnecting || comparing) return;
+        if (!running || live.isOpen() || wsConnecting) return;
         if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
         wsConnecting = true;
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
@@ -541,25 +538,6 @@ public class MainActivity extends Activity {
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(ClipData.newPlainText("log", t));
         toast("로그를 복사했어요");
-    }
-
-    // ───────── 원본 비교 ─────────
-
-    /** AIPM 원본 화면을 숨은 웹뷰로 실행해 웹소켓 동작을 기록한다. 그동안 우리 실시간 연결은 멈춘다. */
-    private void runCompare() {
-        if (comparing) { toast("이미 비교 중이에요"); return; }
-        if (!Prefs.loggedIn(this)) { say("로그인 값이 없어요"); return; }
-        comparing = true;
-        h.removeCallbacks(wsRetry);
-        live.close();
-        say("원본 비교 중… 40초 동안 앱을 화면에 띄워 두세요");
-        String[] lg = {Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "email"), Prefs.get(this, "name"), Prefs.get(this, "site")};
-        new WebCompare(this, Prefs.get(this, "dev"), term(), lg).withOurs(webSess).run(rootView, 40, summary -> {
-            comparing = false;
-            say("원본 비교 완료 — \"로그 복사\"를 눌러 보내 주세요");
-            toast("원본 비교 완료");
-            startLive();
-        });
     }
 
     // ───────── 제어 ─────────

@@ -191,9 +191,7 @@ final class Api {
         String wsSuffix;
         /** 제품 목록 페이지에 서버가 넣어 둔 그대로의 웹소켓 첫 메시지와 주소 (있으면 이것을 쓴다). */
         String wsMessage, wsUri;
-        /** 웹소켓 Origin (시험으로 통과한 값을 기억). */
         String origin = "https://dawonai.com";
-        boolean sendCookie = true, webviewUa, probed;
         /** 로그인 때 받은 기기 목록 응답 (기기 불러오기에 재사용). */
         String deviceList;
 
@@ -258,7 +256,6 @@ final class Api {
             }
             Matcher mu = WS_URI.matcher(page);
             if (mu.find()) ws.wsUri = mu.group(1);
-            L.d("쿠키 " + cm.getCookieStore().getCookies().size() + "개");
             return ws;
         } catch (Exception e) {
             L.d("웹 로그인 오류 " + e.getClass().getSimpleName());
