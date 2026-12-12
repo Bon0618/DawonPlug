@@ -132,13 +132,25 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    /** 라이트·다크 모두에서 잘 보이도록 색을 직접 정한 스위치. */
+    private Switch sw() {
+        Switch w = new Switch(this);
+        int[][] st = {{android.R.attr.state_checked}, {}};
+        int thumbOff = night ? 0xFFD0D0D0 : 0xFFFFFFFF;
+        int trackOff = night ? 0xFF5A5A5A : 0xFFC8C8C8;
+        w.setThumbTintList(new ColorStateList(st, new int[]{ACCENT, thumbOff}));
+        w.setTrackTintList(new ColorStateList(st, new int[]{(ACCENT & 0x00FFFFFF) | 0x88000000, trackOff}));
+        w.setTrackTintMode(android.graphics.PorterDuff.Mode.SRC_IN);
+        return w;
+    }
+
     /** 제목 줄 오른쪽에 표시 여부 스위치가 있는 카드. 상태는 저장된다. 본문 레이아웃을 돌려준다. */
     private LinearLayout foldCard(LinearLayout root, String title, String key, boolean defShow) {
         LinearLayout c = card(root, null);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(tv(title, 17, cText, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        Switch sw = new Switch(this);
+        Switch sw = sw();
         String pk = "show_" + key;
         boolean show = Prefs.get(this, pk).isEmpty() ? defShow : "1".equals(Prefs.get(this, pk));
         sw.setChecked(show);
@@ -204,9 +216,7 @@ public class MainActivity extends Activity {
         state.setPadding(0, dp(3), 0, 0);
         nameCol.addView(state);
         top.addView(nameCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        powerSw = new Switch(this);
-        powerSw.setScaleX(1.25f);
-        powerSw.setScaleY(1.25f);
+        powerSw = sw();
         powerSw.setOnCheckedChangeListener((b0, v) -> { if (!syncingPower) power(v); });
         top.addView(powerSw);
         c1.addView(top);
@@ -246,7 +256,7 @@ public class MainActivity extends Activity {
         chartDivLabel = tv("전력", 14, cSub, true);
         chartDivLabel.setPadding(0, 0, dp(6), 0);
         gh.addView(chartDivLabel);
-        divSw = new Switch(this);
+        divSw = sw();
         divSw.setChecked("FEE".equals(chartDiv));
         divSw.setOnCheckedChangeListener((b0, v) -> { chartDiv = v ? "FEE" : "POWER"; paintChartTabs(); loadChart(); });
         gh.addView(divSw);
