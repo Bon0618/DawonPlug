@@ -196,11 +196,21 @@ final class Api {
             String head = http(WEB + "/iot2/member/loginAction.opi", form, cm).trim();
             L.d("웹 로그인 응답: " + (head.length() > 12 ? head.substring(0, 12) + "…" : head));
             if (!head.startsWith("Y") && !head.equals("T")) return out;
-            String page = http(WEB + "/iot2/product/productList.opi", null, cm);
-            Matcher m = DEV_ID.matcher(page);
+            String list = http(WEB + "/iot2/product/device_list.opi", "", cm);
+            L.d("device_list 응답 " + list.length() + "자, 구조: " + shape(list));
+            Matcher m = DEV_ID.matcher(list);
             while (m.find()) out.add(m.group());
-            L.d("제품 목록 페이지 " + page.length() + "자, 기기 " + out.size() + "개");
-            if (out.isEmpty()) logEndpoints(page);
+            L.d("device_list 기기 " + out.size() + "개");
+            if (verbose) {
+                String page = http(WEB + "/iot2/product/productList.opi", null, cm);
+                logContext(page, "Info\\.opi", 6);
+                for (String did : out) {
+                    String info = http(WEB + "/iot2/product/aiSmartPlugInfo.opi?devicesId=" + enc(did), null, cm);
+                    L.d("상세 페이지 " + info.length() + "자");
+                    logEndpoints(info);
+                    break;
+                }
+            }
         } catch (Exception e) {
             L.d("웹 기기 목록 실패 " + e.getClass().getSimpleName());
         }
@@ -221,6 +231,51 @@ final class Api {
         while (f.find() && n < 30) {
             String keys = f.group(2).replaceAll("\\s+", " ").replaceAll(":\\s*[^,]+", "");
             L.d("요청 " + f.group(1) + " {" + keys.trim() + "}");
+            n++;
+        }
+    }
+
+    /** JSON 응답의 키 이름과 배열 길이만 보여준다 (값은 숨김). */
+    static String shape(String body) {
+        try {
+            Object o = new org.json.JSONTokener(body.trim()).nextValue();
+            StringBuilder b = new StringBuilder();
+            shape(o, b, 0);
+            return b.length() > 600 ? b.substring(0, 600) + "…" : b.toString();
+        } catch (Exception e) {
+            String t = body.trim();
+            return "JSON 아님(" + (t.isEmpty() ? "빈 응답" : t.charAt(0) == '<' ? "HTML" : "텍스트") + ")";
+        }
+    }
+
+    private static void shape(Object o, StringBuilder b, int d) {
+        if (d > 4) { b.append("…"); return; }
+        if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            JSONArray n = j.names();
+            b.append('{');
+            for (int i = 0; n != null && i < n.length() && i < 25; i++) {
+                String k = n.optString(i);
+                b.append(k);
+                Object v = j.opt(k);
+                if (v instanceof JSONObject || v instanceof JSONArray) { b.append(':'); shape(v, b, d + 1); }
+                b.append(' ');
+            }
+            b.append('}');
+        } else if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            b.append('[').append(a.length()).append(']');
+            if (a.length() > 0) shape(a.opt(0), b, d + 1);
+        } else b.append(o == null ? "null" : o.getClass().getSimpleName());
+    }
+
+    /** 페이지 코드에서 패턴 주변 짧은 구간만 로그에 남긴다 (기기 상세 주소 형식 확인용). */
+    private static void logContext(String page, String re, int max) {
+        Matcher m = Pattern.compile(re).matcher(page);
+        int n = 0;
+        while (m.find() && n < max) {
+            int a = Math.max(0, m.start() - 90), z = Math.min(page.length(), m.end() + 90);
+            L.d("문맥: " + page.substring(a, z).replaceAll("\\s+", " "));
             n++;
         }
     }
