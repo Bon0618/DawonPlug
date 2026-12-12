@@ -36,12 +36,16 @@ final class Live {
 
     boolean isOpen() { return open; }
 
-    void connect(String userId, String wsSuffix, String devId, Listener l) {
+    void connect(String userId, Api.WebSession sess, String devId, Listener l) {
         close();
         msgCount = 0;
-        final String first = "userInfo;" + userId + wsSuffix + "deviceInfo;productList";
-        Request req = new Request.Builder().url(URL)
-                .header("Origin", "https://dawonai.com")
+        final String first = sess.wsMessage != null ? sess.wsMessage
+                : "userInfo;" + userId + sess.wsSuffix + "deviceInfo;productList";
+        Request.Builder rb = new Request.Builder().url(sess.wsUri != null ? sess.wsUri : URL)
+                .header("Origin", "https://dawonai.com");
+        String ck = sess.cookieHeader();
+        if (!ck.isEmpty()) rb.header("Cookie", ck);
+        Request req = rb
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
                 .build();
         L.d("웹소켓 접속 시도");
@@ -50,6 +54,7 @@ final class Live {
             public void onOpen(WebSocket w, Response r) {
                 open = true;
                 L.d("웹소켓 연결됨 (" + r.code() + ")");
+                L.d("첫 메시지 보냄 (" + (sess.wsMessage != null ? "페이지 형식" : "조립 형식") + ", " + first.length() + "자)");
                 w.send(first);
                 l.onState(true, "연결됨");
             }
@@ -79,6 +84,7 @@ final class Live {
 
             @Override
             public void onClosing(WebSocket w, int code, String reason) {
+                L.d("서버가 닫음 " + code + (reason == null || reason.isEmpty() ? "" : " 사유: " + reason) + ", 받은 메시지 " + msgCount + "개");
                 w.close(1000, null);
             }
 

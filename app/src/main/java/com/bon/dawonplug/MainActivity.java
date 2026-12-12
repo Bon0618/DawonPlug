@@ -384,7 +384,7 @@ public class MainActivity extends Activity {
                 wsConnecting = false;
                 if (!running) return;
                 if (ws == null || ws.wsSuffix == null) { scheduleWsRetry(); return; }
-                live.connect(id, ws.wsSuffix, dv, new Live.Listener() {
+                live.connect(id, ws, dv, new Live.Listener() {
                     @Override
                     public void onValues(String w, String wh, org.json.JSONObject raw) {
                         runOnUiThread(() -> showLive(w, wh));
@@ -393,7 +393,7 @@ public class MainActivity extends Activity {
                     @Override
                     public void onState(boolean connected, String why) {
                         runOnUiThread(() -> {
-                            if (connected) { wsFails = 0; return; }
+                            if (connected) return;
                             if (running) scheduleWsRetry();
                         });
                     }
@@ -436,6 +436,7 @@ public class MainActivity extends Activity {
 
     private void showLive(String w, String wh) {
         if (isFinishing() || isDestroyed()) return;
+        wsFails = 0;
         if (w != null) { setWatt(w); lastWsWatt = System.currentTimeMillis(); }
         if (wh != null) energy.setText("사용량  " + fmtKwh(wh) + " kWh");
         upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 실시간");

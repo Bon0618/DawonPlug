@@ -189,7 +189,19 @@ final class Api {
     static final class WebSession {
         CookieManager cm;
         String wsSuffix;
+        /** 제품 목록 페이지에 서버가 넣어 둔 그대로의 웹소켓 첫 메시지와 주소 (있으면 이것을 쓴다). */
+        String wsMessage, wsUri;
+
+        /** 웹소켓 요청에 붙일 쿠키 (브라우저처럼). */
+        String cookieHeader() {
+            StringBuilder b = new StringBuilder();
+            for (HttpCookie h : cm.getCookieStore().getCookies()) b.append(h.getName()).append('=').append(h.getValue()).append("; ");
+            return b.toString();
+        }
     }
+
+    private static final Pattern WS_MSG = Pattern.compile("var\\s+message\\s*=\\s*\"([^\"]*)\"\\s*\\+\\s*getWsAuth\\(\\s*\"([^\"]*)\"\\s*\\)\\s*\\+\\s*\"([^\"]*)\"");
+    private static final Pattern WS_URI = Pattern.compile("wsUri\\s*=\\s*\"(wss://[^\"]+)\"");
 
     private static final Pattern WS_AUTH = Pattern.compile("function getWsAuth\\(\\s*\\w+\\s*\\)\\s*\\{\\s*return\\s+\\w+\\s*\\+\\s*\"([^\"]*)\"");
     private static final Pattern URL_AUTH = Pattern.compile("auth=([A-Za-z0-9]{8,})");
@@ -217,6 +229,19 @@ final class Api {
                 for (String part : ws.wsSuffix.split(";")) L.addSecret(part);
             }
             L.d("웹소켓 인증 값 " + (ws.wsSuffix == null ? "없음" : "받음"));
+            // AIPM 제품 목록 화면과 똑같은 첫 메시지·주소를 페이지에서 그대로 만든다.
+            String page = http(WEB + "/iot2/product/productList.opi", null, cm);
+            Matcher mm = WS_MSG.matcher(page);
+            if (mm.find() && ws.wsSuffix != null) {
+                String pageId = mm.group(2);
+                L.addSecret(pageId);
+                if (pageId.indexOf('/') > 2) L.addSecret(pageId.substring(0, pageId.indexOf('/')));
+                ws.wsMessage = mm.group(1) + pageId + ws.wsSuffix + mm.group(3);
+                L.d("페이지 아이디와 저장된 아이디: " + (pageId.equals(id) ? "같음" : "다름"));
+            } else L.d("페이지에서 웹소켓 메시지를 찾지 못함");
+            Matcher mu = WS_URI.matcher(page);
+            if (mu.find()) ws.wsUri = mu.group(1);
+            L.d("쿠키 " + cm.getCookieStore().getCookies().size() + "개");
             return ws;
         } catch (Exception e) {
             L.d("웹 로그인 오류 " + e.getClass().getSimpleName());
