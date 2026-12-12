@@ -25,7 +25,6 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -42,11 +41,12 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT = 11, REQ_IMPORT = 12;
     private static final int ACCENT = 0xFF3E91FF;
     /** 보조 조회(온도·전원) 주기. 실시간 W는 웹소켓으로 받는다. */
-    private static final int[] IVS = {10, 15, 30, 60, 120};
+    /** 웹소켓이 끊긴 동안에만 대신 조회하는 주기 (초). 연결돼 있으면 원본처럼 조회하지 않는다. */
+    private static final int FALLBACK_SEC = 30;
     private static final String[] THEMES = {"sys", "light", "dark"};
     private static final String[] THEME_NAMES = {"시스템", "라이트", "다크"};
 
-    private TextView state, watt, temp, energy, upd, msg, ivText, loginState, devName;
+    private TextView state, watt, temp, energy, upd, msg, loginState, devName;
     private EditText dev;
     private final TextView[] themeBtn = new TextView[3];
     private int cBg, cCard, cText, cSub, cFill;
@@ -196,26 +196,6 @@ public class MainActivity extends Activity {
         row.addView(pill("끄기", cFill, cText, v -> power(false)), weight(4));
         c2.addView(row);
 
-        // 실시간 갱신
-        LinearLayout c3 = card(root, null);
-        LinearLayout r1 = new LinearLayout(this);
-        r1.setGravity(Gravity.CENTER_VERTICAL);
-        r1.addView(tv("실시간 갱신", 17, cText, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        Switch sw = new Switch(this);
-        sw.setChecked(!Prefs.flag(this, "nolive"));
-        sw.setOnCheckedChangeListener((c, v) -> { Prefs.putFlag(this, "nolive", !v); L.d("실시간 갱신 " + (v ? "켬" : "끔")); startLive(); });
-        r1.addView(sw);
-        c3.addView(r1);
-        c3.addView(caption("실시간이 끊겼을 때 대신 조회하는 주기"));
-        LinearLayout st = new LinearLayout(this);
-        st.setGravity(Gravity.CENTER_VERTICAL);
-        ivText = tv("", 22, cText, true);
-        ivText.setGravity(Gravity.CENTER);
-        st.addView(pill("◀", cFill, cText, v -> stepIv(-1)), new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
-        st.addView(ivText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        st.addView(pill("▶", cFill, cText, v -> stepIv(1)), new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
-        c3.addView(st);
-        updateIv();
 
         // 기기
         LinearLayout c4 = card(root, "기기");
@@ -346,26 +326,9 @@ public class MainActivity extends Activity {
         devName.setText(n.isEmpty() ? "스마트 플러그 B540W" : n);
     }
 
-    private int ivIdx() {
-        try { return Math.max(0, Math.min(IVS.length - 1, Integer.parseInt(Prefs.get(this, "iv")))); }
-        catch (Exception e) { return 2; }
-    }
-
-    private void updateIv() { ivText.setText(IVS[ivIdx()] + "초"); }
-
-    private void stepIv(int d) {
-        int i = Math.max(0, Math.min(IVS.length - 1, ivIdx() + d));
-        Prefs.put(this, "iv", String.valueOf(i));
-        updateIv();
-        L.d("대체 조회 주기 " + IVS[i] + "초");
-        // 웹소켓은 건드리지 않고 대체 조회 일정만 다시 잡는다.
-        h.removeCallbacks(loop);
-        if (running) h.postDelayed(loop, IVS[i] * 1000L);
-    }
-
     private void startLive() {
         h.removeCallbacks(loop);
-        running = resumed && !Prefs.flag(this, "nolive");
+        running = resumed;
         if (running) startWs();
         else { h.removeCallbacks(wsRetry); live.close(); }
         if (resumed) tick();
@@ -397,7 +360,8 @@ public class MainActivity extends Activity {
                     @Override
                     public void onState(boolean connected, String why) {
                         runOnUiThread(() -> {
-                            if (connected) return;
+                            if (connected) { if (lastWsWatt == 0) upd.setText("연결됨"); return; }
+                            upd.setText("다시 연결 중…");
                             if (running) scheduleWsRetry();
                         });
                     }
@@ -478,7 +442,7 @@ public class MainActivity extends Activity {
         if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
         // 웹소켓이 연결돼 있으면 원본처럼 따로 조회하지 않는다 (끊겼을 때만 대신 조회).
         if (live.isOpen() && lastWsWatt > 0) {
-            if (running) h.postDelayed(loop, IVS[ivIdx()] * 1000L);
+            if (running) h.postDelayed(loop, FALLBACK_SEC * 1000L);
             return;
         }
         busy = true;
@@ -495,7 +459,7 @@ public class MainActivity extends Activity {
                 if (isFinishing() || isDestroyed()) return;
                 if (vals == null) say(fail(r)); else showValues(vals);
                 if (running) {
-                    long wait = Math.max(300, IVS[ivIdx()] * 1000L - (System.currentTimeMillis() - t0));
+                    long wait = Math.max(300, FALLBACK_SEC * 1000L - (System.currentTimeMillis() - t0));
                     h.postDelayed(loop, wait);
                 }
             });
@@ -517,7 +481,7 @@ public class MainActivity extends Activity {
         if (w != null && !wsFresh) setWatt(w);
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
         if (e != null && !wsFresh) energy.setText("누적  " + e);
-        if (!wsFresh) upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 조회");
+        if (!live.isOpen()) upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " (연결 끊김)");
         if (msg.length() > 0) msg.setText("");
         // 값이 바뀔 때만 로그에 남긴다.
         String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + e;
@@ -540,7 +504,7 @@ public class MainActivity extends Activity {
         String t = "DawonPlug v" + ver() + " / Android " + Build.VERSION.RELEASE + " / " + Build.MODEL
                 + "\n로그인 값: " + (Prefs.loggedIn(this) ? "있음" : "없음")
                 + ", 기기: " + (Prefs.get(this, "dev").isEmpty() ? "없음" : Prefs.get(this, "dev"))
-                + ", 실시간: " + (Prefs.flag(this, "nolive") ? "끔" : "웹소켓 " + (live.isOpen() ? "연결됨" : "끊김") + ", 대체 조회 " + IVS[ivIdx()] + "초")
+                + ", 실시간: " + (live.isOpen() ? "연결됨" : "끊김")
                 + "\n화면: " + msg.getText()
                 + "\n──── 로그 ────\n" + L.dump();
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
