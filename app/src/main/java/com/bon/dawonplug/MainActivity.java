@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
         root.addView(row);
 
         root.addView(btn("상태 새로고침", v -> refresh()));
+        root.addView(btn("측정값 읽기 (전력 등)", v -> readValues()));
 
         TextView lbl = new TextView(this);
         lbl.setText("\n기기 ID (AIPM 앱 > 기기정보 > Did)");
@@ -155,6 +156,34 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (r.ok()) { say(on ? "켜기 요청 보냄" : "끄기 요청 보냄"); refreshLater(); }
                 else say(fail(r));
+            });
+        }).start();
+    }
+
+    /** 장치 값(/100/0/11, 21, 31)을 읽어 경로=값 쌍을 화면에 보여준다. */
+    private void readValues() {
+        if (!ready()) return;
+        say("측정값 읽는 중…");
+        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dev = Prefs.get(this, "dev");
+        final String term = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        new Thread(() -> {
+            Api.Res r = Api.readValues(id, auth, term, dev, false);
+            String sum = r.ok() ? Api.readSummary(r.body) : "";
+            String via = "조회";
+            if (!r.ok() || sum.startsWith("값 없음")) {
+                // 저장된 값이 없으면 장치에 보고를 요청한 뒤 다시 조회한다.
+                Api.readValues(id, auth, term, dev, true);
+                try { Thread.sleep(2000); } catch (InterruptedException ignored) { }
+                r = Api.readValues(id, auth, term, dev, false);
+                sum = r.ok() ? Api.readSummary(r.body) : "";
+                via = "요청 후 조회";
+            }
+            final Api.Res rr = r;
+            final String s2 = sum, v2 = via;
+            runOnUiThread(() -> {
+                if (!rr.ok()) { say(fail(rr)); return; }
+                say("측정값 (" + v2 + ")");
+                dbg.setText(s2);
             });
         }).start();
     }

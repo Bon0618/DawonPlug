@@ -87,6 +87,62 @@ final class Api {
         }
     }
 
+    private static final String[] PATHS = {"/100/0/11", "/100/0/21", "/100/0/31"};
+
+    /**
+     * 장치 값 읽기 (AIPM 등록 확인과 같은 형식: o="r" 로 /100/0/11, 21, 31 을 요청).
+     * viaSet=true 이면 장치에 보고를 요청(control/set)하고, false 이면 서버에 저장된 값을 조회(control/check)한다.
+     */
+    static Res readValues(String id, String auth, String term, String dev, boolean viaSet) {
+        try {
+            JSONArray e = new JSONArray();
+            for (String n : PATHS) e.put(new JSONObject().put("n", n));
+            JSONObject msg = new JSONObject().put("o", "r").put("e", e);
+            JSONObject d = new JSONObject().put("device_id", dev).put("msg", msg);
+            JSONObject acc = account(id, auth).put("terminal_id", term == null ? "" : term);
+            JSONObject root = new JSONObject().put("account", acc).put("devices", new JSONArray().put(d));
+            return post(viaSet ? "/api/v1/devices/control/set?target=mqtt" : "/api/v1/devices/control/check", root);
+        } catch (Exception ex) {
+            Res r = new Res();
+            r.err = ex.getClass().getSimpleName();
+            return r;
+        }
+    }
+
+    /** 응답에서 n(경로)과 sv(값) 쌍, 그리고 짧은 result/reason 문구만 뽑는다. 계정·이름 값은 포함하지 않는다. */
+    static String readSummary(String body) {
+        try {
+            Object root = new org.json.JSONTokener(body).nextValue();
+            StringBuilder pairs = new StringBuilder();
+            StringBuilder meta = new StringBuilder();
+            collect(root, pairs, meta, 0);
+            String out = pairs.length() > 0 ? pairs.toString().trim() : "값 없음";
+            return meta.length() > 0 ? out + "\n" + meta.toString().trim() : out;
+        } catch (Exception e) {
+            return "응답을 해석하지 못했어요";
+        }
+    }
+
+    private static void collect(Object o, StringBuilder pairs, StringBuilder meta, int depth) {
+        if (depth > 8) return;
+        if (o instanceof JSONObject) {
+            JSONObject j = (JSONObject) o;
+            if (j.has("n") && (j.has("sv") || j.has("v"))) {
+                Object v = j.has("sv") ? j.opt("sv") : j.opt("v");
+                pairs.append(j.opt("n")).append('=').append(v).append("  ");
+            }
+            for (String k : new String[]{"result", "reason", "status"}) {
+                Object v = j.opt(k);
+                if (v instanceof String && ((String) v).length() <= 40) meta.append(k).append('=').append(v).append("  ");
+            }
+            Iterator<String> it = j.keys();
+            while (it.hasNext()) collect(j.opt(it.next()), pairs, meta, depth + 1);
+        } else if (o instanceof JSONArray) {
+            JSONArray a = (JSONArray) o;
+            for (int i = 0; i < a.length() && i < 20; i++) collect(a.opt(i), pairs, meta, depth + 1);
+        }
+    }
+
     /**
      * 응답에서 값은 숨기고 구조만 요약한다: 키 이름과 true/false 값만 보여준다.
      * (이름, 이메일, 토큰 같은 문자열 값은 절대 포함하지 않는다.)
