@@ -166,7 +166,31 @@ public class MainActivity extends Activity {
 
     /** su 로 명령 실행: [종료코드, 표준출력, 표준에러] */
     private static String[] su(String cmd) throws Exception {
-        Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+        return suArgs(new String[]{"su", "-c", cmd});
+    }
+
+    /**
+     * 안드로이드 앱 데이터 격리 때문에 앱에서 실행한 su 는 다른 앱 폴더가 안 보이는 마운트 영역에서 돈다.
+     * 전체(마스터) 마운트 영역으로 들어가는 방법을 차례로 시도한다.
+     */
+    private static String[] suGlobal(String cmd) throws Exception {
+        String[][] tries = {
+                {"su", "-M", "-c", cmd},
+                {"su", "--mount-master", "-c", cmd},
+                {"su", "-c", "nsenter --mount=/proc/1/ns/mnt sh -c '" + cmd + "'"},
+        };
+        String[] last = null;
+        for (String[] t : tries) {
+            try {
+                last = suArgs(t);
+                if ("0".equals(last[0]) && !last[1].trim().isEmpty()) return last;
+            } catch (Exception ignored) { }
+        }
+        return last != null ? last : new String[]{"1", "", ""};
+    }
+
+    private static String[] suArgs(String[] argv) throws Exception {
+        Process p = Runtime.getRuntime().exec(argv);
         final java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
         Thread t = new Thread(() -> {
             try (java.io.InputStream is = p.getErrorStream()) {
@@ -207,14 +231,14 @@ public class MainActivity extends Activity {
                     result = "루트가 거부됐어요 (코드 " + r1[0] + "). KernelSU에서 이 앱에 루트를 허용하고, 임시 루트가 켜져 있는지 확인하세요";
                 } else {
                     // 패키지 이름을 가정하지 않고, heritPreference.xml 을 가진 앱을 찾는다 (다른 사용자 영역 포함)
-                    String[] f = su("ls /data/user/*/*/shared_prefs/heritPreference.xml /data/data/*/shared_prefs/heritPreference.xml 2>/dev/null");
+                    String[] f = suGlobal("ls /data/user/*/*/shared_prefs/heritPreference.xml /data/data/*/shared_prefs/heritPreference.xml 2>/dev/null");
                     String path = "";
                     for (String line : f[1].split("\\n")) {
                         line = line.trim();
                         if (line.isEmpty() || line.contains("com.bon.dawonplug")) continue;
                         if (path.isEmpty() || line.startsWith("/data/user/0/") || line.startsWith("/data/data/")) path = line;
                     }
-                    String[] r2 = path.isEmpty() ? new String[]{"1", "", ""} : su("cat " + path);
+                    String[] r2 = path.isEmpty() ? new String[]{"1", "", ""} : suGlobal("cat " + path);
                     if (path.isEmpty() || !"0".equals(r2[0])) {
                         String[] r3 = su("pm list packages --user all 2>/dev/null | grep -iE 'aipm|dawon|herit|scentec|powermanager'");
                         result = "AIPM 저장소(heritPreference.xml)를 찾지 못했어요\n관련 패키지: "
