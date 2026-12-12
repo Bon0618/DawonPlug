@@ -63,9 +63,10 @@ final class OrigProbe {
             + "if(t==='number'||t==='boolean')return String(v);"
             + "if(t==='string'){return /^[0-9.\\-: ,T/]{1,25}$/.test(v)?'\"'+v+'\"':'s'+v.length;}return t;}"
             + "function sh(o,d){if(d>4)return '…';if(Array.isArray(o)){return '['+o.length+']'+(o.length?sh(o[0],d+1):'');}"
-            + "if(o&&typeof o==='object'){var k=Object.keys(o).slice(0,30);return '{'+k.map(function(x){return x+':'+sh(o[x],d+1);}).join(' ')+'}';}return sv(o);}"
+            + "if(o&&typeof o==='object'){var k=Object.keys(o).slice(0,30);return '{'+k.map(function(x){return x+':'+(['unit','target','type','resource_uri'].indexOf(x)>=0&&typeof o[x]==='string'?JSON.stringify(o[x]):sh(o[x],d+1));}).join(' ')+'}';}return sv(o);}"
+            + "var EN=['target','type','showdiv','unit','resource_uri','period','mode','kind','div','gubun'];"
             + "function body(b){if(!b)return '';var s=String(b);try{return 'JSON '+sh(JSON.parse(s),0);}catch(e){}"
-            + "return s.split('&').map(function(p){var kv=p.split('=');var v=decodeURIComponent((kv[1]||'').replace(/\\+/g,' '));return kv[0]+'='+sv(v);}).join(' ');}"
+            + "return s.split('&').map(function(p){var kv=p.split('=');var v=decodeURIComponent((kv[1]||'').replace(/\\+/g,' '));return kv[0]+'='+(EN.indexOf(kv[0])>=0?JSON.stringify(v):sv(v));}).join(' ');}"
             + "function path(u){try{var x=new URL(u,location.href);var q=[];x.searchParams.forEach(function(v,k){q.push(k+'='+(k==='auth'?'(가림)':sv(v)));});return x.pathname+(q.length?' ?'+q.join(' '):'');}catch(e){return String(u).slice(0,80);}}"
             + "var oo=XMLHttpRequest.prototype.open,os=XMLHttpRequest.prototype.send;"
             + "XMLHttpRequest.prototype.open=function(m,u){this.__m=m;this.__u=u;return oo.apply(this,arguments);};"
@@ -75,6 +76,12 @@ final class OrigProbe {
             + "DP.log('응답 '+path(x.__u)+' '+x.status+' ('+(Date.now()-t0)+'ms) '+s);});return os.apply(this,arguments);};"
             + "try{performance.getEntriesByType('resource').forEach(function(e){if(e.initiatorType==='xmlhttprequest'||e.initiatorType==='fetch')DP.log('이미 한 요청 '+path(e.name));});}catch(e){}"
             + "return 'ok';})()";
+
+    /** 상세 화면 스크립트에서 그래프 요청을 만드는 부분과 그리는 부분 주변 코드를 찾는다. */
+    private static final String CODE = "(function(){var src='';document.querySelectorAll('script').forEach(function(e){if(!e.src)src+=e.text+'\\n';});"
+            + "var out=[];var pats=['get_chart_data','showdiv','stat_info','summary_value'];"
+            + "pats.forEach(function(p){var i=src.indexOf(p);var n=0;while(i>=0&&n<2){out.push('['+p+'] '+src.substring(Math.max(0,i-500),Math.min(src.length,i+700)).replace(/\\s+/g,' '));n++;i=src.indexOf(p,i+700);}});"
+            + "return out.join('\\u0001');})()";
 
     /** 화면에 보이는 탭·버튼 글자 (최대 40개). 어떤 탭을 누를 수 있는지 확인용. */
     private static final String TABS = "(function(){var out=[];document.querySelectorAll('a,button,li,div,span').forEach(function(e){"
@@ -122,6 +129,12 @@ final class OrigProbe {
                     hooked = true;
                     v.evaluateJavascript(HOOK, null);
                     h.postDelayed(() -> v.evaluateJavascript(TABS, r -> L.d("상세 화면 글자: " + r)), 1500);
+                    h.postDelayed(() -> v.evaluateJavascript(CODE, r -> {
+                        try {
+                            String all = (String) new org.json.JSONTokener(r).nextValue();
+                            for (String part : all.split("\u0001")) if (!part.isEmpty()) L.d("코드 " + part);
+                        } catch (Exception e) { L.d("코드 읽기 실패"); }
+                    }), 2000);
                     String[] seq = {"Day", "Month", "Year", "Hour", "요금", "Day", "Month", "Year"};
                     for (int i = 0; i < seq.length; i++) {
                         final String lb = seq[i];
