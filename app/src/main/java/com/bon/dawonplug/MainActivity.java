@@ -4,7 +4,15 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.SpannableString;
+import android.text.style.RelativeSizeSpan;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -16,82 +24,179 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 public class MainActivity extends Activity {
-    private TextView state, msg, dbg;
+    private TextView state, watt, temp, energy, upd, msg, dbg, ivText, login;
     private EditText dev;
-    private Button login;
+    private int cBg, cCard, cText, cSub, cFill;
+    private static final int ACCENT = 0xFF3E91FF;
+    private static final int[] IVS = {2, 3, 5, 10, 15, 30, 60};
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private final Runnable loop = this::tick;
+    private boolean resumed, busy, running;
 
     private int dp(int v) { return (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()); }
 
-    private Button btn(String t, View.OnClickListener l) {
-        Button b = new Button(this);
-        b.setText(t);
-        b.setAllCaps(false);
+    private GradientDrawable round(int color, int r) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(r));
+        return g;
+    }
+
+    private TextView tv(String t, int sp, int color, boolean bold) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(sp);
+        v.setTextColor(color);
+        if (bold) v.setTypeface(Typeface.DEFAULT_BOLD);
+        return v;
+    }
+
+    private TextView pill(String t, int bg, int fg, View.OnClickListener l) {
+        TextView b = tv(t, 16, fg, true);
+        b.setGravity(Gravity.CENTER);
+        b.setMinHeight(dp(54));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33888888), round(bg, 100), null));
         b.setOnClickListener(l);
         return b;
+    }
+
+    private LinearLayout.LayoutParams mp(int top) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(top);
+        return lp;
+    }
+
+    private LinearLayout card(LinearLayout root) {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setBackground(round(cCard, 30));
+        c.setPadding(dp(22), dp(20), dp(22), dp(22));
+        root.addView(c, mp(12));
+        return c;
     }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        boolean night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        cBg = night ? 0xFF000000 : 0xFFF6F6F6;
+        cCard = night ? 0xFF1F1F1F : 0xFFFFFFFF;
+        cText = night ? 0xFFFFFFFF : 0xFF111111;
+        cSub = night ? 0xFF9C9C9C : 0xFF7B7B7B;
+        cFill = night ? 0xFF2E2E2E : 0xFFEDEDED;
+        getWindow().setStatusBarColor(cBg);
+        getWindow().setNavigationBarColor(cBg);
+        if (!night) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(36), dp(20), dp(20));
+        root.setBackgroundColor(cBg);
+        root.setPadding(dp(16), dp(24), dp(16), dp(32));
 
-        TextView title = new TextView(this);
-        title.setText("다원 플러그");
-        title.setTextSize(22);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        // One UI 스타일의 큰 제목 영역
+        TextView title = tv("다원 플러그", 34, cText, true);
+        title.setPadding(dp(8), dp(64), 0, dp(4));
         root.addView(title);
+        TextView sub = tv("스마트 플러그 B540W", 14, cSub, false);
+        sub.setPadding(dp(8), 0, 0, dp(12));
+        root.addView(sub);
 
-        state = new TextView(this);
-        state.setTextSize(40);
-        state.setGravity(Gravity.CENTER);
-        state.setPadding(0, dp(28), 0, dp(12));
-        state.setText("—");
-        root.addView(state);
+        // 상태 카드
+        LinearLayout c1 = card(root);
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        state = tv("—", 18, cSub, true);
+        top.addView(state, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        upd = tv("", 12, cSub, false);
+        top.addView(upd);
+        c1.addView(top);
+        watt = tv("— W", 60, cText, false);
+        watt.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        watt.setPadding(0, dp(8), 0, dp(8));
+        c1.addView(watt);
+        LinearLayout sub2 = new LinearLayout(this);
+        temp = tv("내부온도  —", 14, cSub, false);
+        energy = tv("누적  —", 14, cSub, false);
+        energy.setGravity(Gravity.END);
+        sub2.addView(temp, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        sub2.addView(energy, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        c1.addView(sub2);
 
-        msg = new TextView(this);
+        msg = tv("", 13, cSub, false);
         msg.setTextIsSelectable(true);
-        msg.setGravity(Gravity.CENTER);
-        msg.setPadding(0, 0, 0, dp(16));
+        msg.setPadding(dp(8), dp(4), dp(8), 0);
         root.addView(msg);
 
+        // 제어 카드
+        LinearLayout c2 = card(root);
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        Button on = btn("켜기", v -> power(true));
-        Button off = btn("끄기", v -> power(false));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(72), 1f);
+        TextView on = pill("켜기", ACCENT, 0xFFFFFFFF, v -> power(true));
+        TextView off = pill("끄기", cFill, cText, v -> power(false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         lp.setMargins(dp(4), 0, dp(4), 0);
         row.addView(on, lp);
         row.addView(off, lp);
-        root.addView(row);
+        c2.addView(row);
 
-        root.addView(btn("상태 새로고침", v -> { refresh(); readValues(); }));
-        root.addView(btn("측정값 읽기 (전력 등)", v -> readValues()));
+        // 실시간 갱신 카드
+        LinearLayout c3 = card(root);
+        LinearLayout r1 = new LinearLayout(this);
+        r1.setGravity(Gravity.CENTER_VERTICAL);
+        r1.addView(tv("실시간 갱신", 17, cText, true), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(!Prefs.flag(this, "nolive"));
+        sw.setOnCheckedChangeListener((c, v) -> { Prefs.putFlag(this, "nolive", !v); startLive(); });
+        r1.addView(sw);
+        c3.addView(r1);
+        TextView cap = tv("갱신 주기", 13, cSub, false);
+        cap.setPadding(0, dp(14), 0, dp(8));
+        c3.addView(cap);
+        LinearLayout st = new LinearLayout(this);
+        st.setGravity(Gravity.CENTER_VERTICAL);
+        TextView left = pill("◀", cFill, cText, v -> stepIv(-1));
+        TextView right = pill("▶", cFill, cText, v -> stepIv(1));
+        ivText = tv("", 22, cText, true);
+        ivText.setGravity(Gravity.CENTER);
+        st.addView(left, new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
+        st.addView(ivText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        st.addView(right, new LinearLayout.LayoutParams(dp(72), LinearLayout.LayoutParams.WRAP_CONTENT));
+        c3.addView(st);
+        updateIv();
 
-        TextView lbl = new TextView(this);
-        lbl.setText("\n기기 ID (AIPM 앱 > 기기정보 > Did)");
-        root.addView(lbl);
+        // 설정 카드
+        LinearLayout c4 = card(root);
+        c4.addView(tv("설정", 17, cText, true));
+        TextView lbl = tv("기기 ID (AIPM 앱 > 기기정보 > Did)", 13, cSub, false);
+        lbl.setPadding(0, dp(12), 0, dp(6));
+        c4.addView(lbl);
         dev = new EditText(this);
         dev.setSingleLine(true);
+        dev.setTextSize(15);
+        dev.setTextColor(cText);
+        dev.setBackground(round(cFill, 18));
+        dev.setPadding(dp(16), dp(12), dp(16), dp(12));
         dev.setText(Prefs.get(this, "dev"));
-        root.addView(dev);
-        root.addView(btn("기기 ID 저장", v -> {
+        c4.addView(dev);
+        c4.addView(pill("기기 ID 저장", cFill, cText, v -> {
             Prefs.put(this, "dev", dev.getText().toString().trim());
             hideKb();
             say("저장했어요");
-        }));
+            startLive();
+        }), mp(10));
 
         CheckBox inv = new CheckBox(this);
         inv.setText("켜기/끄기 값이 반대로 동작하면 체크");
+        inv.setTextColor(cSub);
+        inv.setTextSize(13);
         inv.setChecked(Prefs.flag(this, "inv"));
         inv.setOnCheckedChangeListener((c, v) -> Prefs.putFlag(this, "inv", v));
-        root.addView(inv);
+        c4.addView(inv, mp(6));
 
-        login = btn("로그인", v -> {
+        login = pill("로그인", cFill, cText, v -> {
             if (Prefs.loggedIn(this)) {
                 Prefs.clearLogin(this);
                 CookieManager.getInstance().removeAllCookies(null);
@@ -101,17 +206,17 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, LoginActivity.class));
             }
         });
-        root.addView(login);
-        root.addView(btn("AIPM 앱에서 로그인 값 가져오기 (루트)", v -> importFromAipm()));
-        root.addView(btn("화면 메시지 복사", v -> copyLog()));
+        c4.addView(login, mp(6));
+        c4.addView(pill("AIPM 앱에서 로그인 값 가져오기 (루트)", cFill, cText, v -> importFromAipm()), mp(8));
+        c4.addView(pill("화면 메시지 복사", cFill, cText, v -> copyLog()), mp(8));
 
-        dbg = new TextView(this);
+        dbg = tv("", 11, cSub, false);
         dbg.setTextIsSelectable(true);
-        dbg.setTextSize(16);
-        dbg.setPadding(0, dp(16), 0, 0);
+        dbg.setPadding(dp(8), dp(12), dp(8), 0);
         root.addView(dbg);
 
         ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(cBg);
         sv.addView(root);
         setContentView(sv);
     }
@@ -119,12 +224,96 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        resumed = true;
         updateLogin();
-        if (Prefs.loggedIn(this) && !Prefs.get(this, "dev").isEmpty()) refresh();
-        else say(Prefs.loggedIn(this) ? "기기 ID를 입력하고 저장하세요" : "먼저 로그인하세요");
+        if (!Prefs.loggedIn(this)) say("먼저 로그인하세요");
+        else if (Prefs.get(this, "dev").isEmpty()) say("기기 ID를 입력하고 저장하세요");
+        startLive();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        resumed = false;
+        running = false;
+        h.removeCallbacks(loop);
     }
 
     private void updateLogin() { login.setText(Prefs.loggedIn(this) ? "로그아웃" : "로그인"); }
+
+    private int ivIdx() {
+        try { return Math.max(0, Math.min(IVS.length - 1, Integer.parseInt(Prefs.get(this, "iv")))); }
+        catch (Exception e) { return 2; }
+    }
+
+    private void updateIv() { ivText.setText(IVS[ivIdx()] + "초"); }
+
+    private void stepIv(int d) {
+        int i = Math.max(0, Math.min(IVS.length - 1, ivIdx() + d));
+        Prefs.put(this, "iv", String.valueOf(i));
+        updateIv();
+        startLive();
+    }
+
+    /** 실시간 갱신을 (다시) 시작한다. 꺼져 있거나 화면이 안 보이면 멈춘다. */
+    private void startLive() {
+        h.removeCallbacks(loop);
+        running = resumed && !Prefs.flag(this, "nolive");
+        if (resumed) tick();
+    }
+
+    /** 장치에 최신 값 보고를 요청한 뒤 조회해 화면에 반영하고, 실시간이면 다음 갱신을 예약한다. */
+    private void tick() {
+        if (busy) return;
+        if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
+        busy = true;
+        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
+        final String term = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+        final long t0 = System.currentTimeMillis();
+        new Thread(() -> {
+            Api.readValues(id, auth, term, dv, true);
+            try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
+            final Api.Res r = Api.readValues(id, auth, term, dv, false);
+            final String sum = r.ok() ? Api.readSummary(r.body) : "";
+            runOnUiThread(() -> {
+                busy = false;
+                if (!r.ok()) say(fail(r)); else showValues(sum);
+                if (running) {
+                    long wait = Math.max(300, IVS[ivIdx()] * 1000L - (System.currentTimeMillis() - t0));
+                    h.postDelayed(loop, wait);
+                }
+            });
+        }).start();
+    }
+
+    private static String val(String sum, String k) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/100/0/" + k + "=(\\S+)").matcher(sum);
+        return m.find() ? m.group(1) : null;
+    }
+
+    private static String f1(String v) {
+        try { return String.format(java.util.Locale.US, "%.1f", Double.parseDouble(v)); } catch (Exception e) { return v; }
+    }
+
+    private void showValues(String sum) {
+        String w = val(sum, "11"), t = val(sum, "4"), e = val(sum, "21"), s = val(sum, "31");
+        if (s != null) {
+            boolean on = "true".equals(s);
+            state.setText(on ? "켜짐" : "꺼짐");
+            state.setTextColor(on ? ACCENT : cSub);
+        }
+        if (w != null) {
+            String x = f1(w);
+            SpannableString sp = new SpannableString(x + " W");
+            sp.setSpan(new RelativeSizeSpan(0.4f), x.length(), sp.length(), 0);
+            watt.setText(sp);
+        }
+        if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
+        if (e != null) energy.setText("누적  " + e);
+        upd.setText(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA).format(new java.util.Date()) + " 갱신");
+        msg.setText("");
+        dbg.setText(sum);
+    }
 
     private void hideKb() {
         InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
@@ -160,31 +349,8 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 장치 값(/100/0/11, 21, 31)을 읽어 경로=값 쌍을 화면에 보여준다. */
-    private void readValues() {
-        if (!ready()) return;
-        say("측정값 읽는 중…");
-        final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dev = Prefs.get(this, "dev");
-        final String term = android.provider.Settings.Secure.getString(getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
-        new Thread(() -> {
-            // 장치에 최신 값 보고를 요청한 뒤 서버 저장값을 조회한다.
-            Api.readValues(id, auth, term, dev, true);
-            try { Thread.sleep(2500); } catch (InterruptedException ignored) { }
-            Api.Res r = Api.readValues(id, auth, term, dev, false);
-            String sum = r.ok() ? Api.readSummary(r.body) : "";
-            String via = "요청 후 조회";
-            final Api.Res rr = r;
-            final String s2 = sum, v2 = via;
-            runOnUiThread(() -> {
-                if (!rr.ok()) { say(fail(rr)); return; }
-                say("측정값 (" + v2 + ")");
-                dbg.setText(Api.pretty(s2));
-            });
-        }).start();
-    }
-
     private void refreshLater() {
-        state.postDelayed(this::refresh, 1500);
+        h.postDelayed(this::startLive, 1500);
     }
 
     private void refresh() {
