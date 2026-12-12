@@ -90,7 +90,10 @@ final class WebCompare {
 
     @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     void run(ViewGroup host, int seconds, Done done) {
+        // AIPM 을 처음 켤 때처럼 빈 상태에서 시작한다 (남은 쿠키 삭제).
         CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().removeAllCookies(null);
+        CookieManager.getInstance().flush();
         web = new WebView(act);
         WebSettings st = web.getSettings();
         ua = st.getUserAgentString();
@@ -102,7 +105,7 @@ final class WebCompare {
             @Override
             public boolean onConsoleMessage(ConsoleMessage m) {
                 if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
-                    L.d("원본 화면 오류: " + m.message() + " (" + m.lineNumber() + "줄)");
+                    L.d("원본 화면 오류: " + m.message() + " (" + m.sourceId().replace("https://dawonai.com", "").replaceAll("\\?.*$", "") + " " + m.lineNumber() + "줄)");
                 return true;
             }
         });
@@ -150,7 +153,8 @@ final class WebCompare {
         });
         host.addView(web, new ViewGroup.LayoutParams(1, 1));
         L.d("원본 비교 시작 (" + seconds + "초)");
-        web.loadUrl(PAGE);
+        // AIPM 시작과 같은 주소: /iot2 → 시작 화면 → 로그인 화면 → (setUserInfo) → 제품 목록
+        web.loadUrl("https://dawonai.com/iot2");
         new Handler(Looper.getMainLooper()).postDelayed(() -> {
             stop(host);
             done.finished("원본이 받은 값 " + vals + "개");
