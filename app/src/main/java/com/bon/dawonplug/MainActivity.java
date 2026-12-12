@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
         row.addView(off, lp);
         root.addView(row);
 
-        root.addView(btn("상태 새로고침", v -> refresh()));
+        root.addView(btn("상태 새로고침", v -> { refresh(); readValues(); }));
         root.addView(btn("측정값 읽기 (전력 등)", v -> readValues()));
 
         TextView lbl = new TextView(this);
@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
 
         dbg = new TextView(this);
         dbg.setTextIsSelectable(true);
-        dbg.setTextSize(11);
+        dbg.setTextSize(16);
         dbg.setPadding(0, dp(16), 0, 0);
         root.addView(dbg);
 
@@ -178,7 +178,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!rr.ok()) { say(fail(rr)); return; }
                 say("측정값 (" + v2 + ")");
-                dbg.setText(s2);
+                dbg.setText(Api.pretty(s2));
             });
         }).start();
     }

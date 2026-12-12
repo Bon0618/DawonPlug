@@ -87,13 +87,7 @@ final class Api {
         }
     }
 
-    private static final String[] PATHS = makePaths();
-
-    private static String[] makePaths() {
-        String[] a = new String[60];
-        for (int i = 0; i < 60; i++) a[i] = "/100/0/" + (i + 1);
-        return a;
-    }
+    private static final String[] PATHS = {"/100/0/4", "/100/0/11", "/100/0/21", "/100/0/31"};
 
     /**
      * 장치 값 읽기 (AIPM 등록 확인과 같은 형식: o="r" 로 /100/0/11, 21, 31 을 요청).
@@ -113,6 +107,27 @@ final class Api {
             r.err = ex.getClass().getSimpleName();
             return r;
         }
+    }
+
+    /** "경로=값" 요약에서 이름 붙인 표시 문구를 만든다. 4=내부온도(℃), 11=현재 전력(W), 21=누적값(단위 미확인). */
+    static String pretty(String sum) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/100/0/(\\d+)=([^\\s]+)").matcher(sum);
+        String t = null, w = null, e = null;
+        while (m.find()) {
+            String k = m.group(1), v = m.group(2);
+            if (k.equals("4")) t = v;
+            else if (k.equals("11")) w = v;
+            else if (k.equals("21")) e = v;
+        }
+        StringBuilder sb = new StringBuilder();
+        if (w != null) sb.append("현재 전력  ").append(fmt(w)).append(" W\n");
+        if (t != null) sb.append("내부온도  ").append(fmt(t)).append(" ℃\n");
+        if (e != null) sb.append("누적값  ").append(e).append("\n");
+        return sb.length() == 0 ? sum : sb.toString().trim();
+    }
+
+    private static String fmt(String v) {
+        try { return String.format(java.util.Locale.US, "%.1f", Double.parseDouble(v)); } catch (Exception x) { return v; }
     }
 
     /** 응답에서 n(경로)과 sv(값) 쌍, 그리고 짧은 result/reason 문구만 뽑는다. 계정·이름 값은 포함하지 않는다. */
