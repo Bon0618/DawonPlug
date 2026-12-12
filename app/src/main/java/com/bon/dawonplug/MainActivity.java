@@ -51,6 +51,8 @@ public class MainActivity extends Activity {
     private int cBg, cCard, cText, cSub, cFill;
     private boolean night;
     private final Handler h = new Handler(Looper.getMainLooper());
+    /** 모든 네트워크·루트 작업은 이 스레드 하나에서 차례로 돈다 (스레드를 매번 만들지 않음). */
+    private static final java.util.concurrent.ExecutorService BG = java.util.concurrent.Executors.newSingleThreadExecutor();
     private final Runnable loop = this::tick;
     private boolean resumed, busy, running;
     private String lastShown = "";
@@ -320,6 +322,12 @@ public class MainActivity extends Activity {
         h.removeCallbacks(loop);
     }
 
+    @Override
+    protected void onDestroy() {
+        h.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
     private void updateLogin() {
         loginState.setText(Prefs.loggedIn(this) ? "로그인 값 있음" : "로그인 값 없음");
         String n = Prefs.get(this, "devname");
@@ -359,35 +367,31 @@ public class MainActivity extends Activity {
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
         final String term = term();
         final long t0 = System.currentTimeMillis();
-        new Thread(() -> {
+        BG.execute(() -> {
             Api.verbose = false;
             Api.readValues(id, auth, term, dv, true);
             try { Thread.sleep(1000); } catch (InterruptedException ignored) { }
             final Api.Res r = Api.readValues(id, auth, term, dv, false);
             Api.verbose = true;
-            final String sum = r.ok() ? Api.readSummary(r.body) : "";
+            final Api.Values vals = r.ok() ? Api.parseValues(r.body) : null;
             runOnUiThread(() -> {
                 busy = false;
-                if (!r.ok()) say(fail(r)); else showValues(sum);
+                if (isFinishing() || isDestroyed()) return;
+                if (vals == null) say(fail(r)); else showValues(vals);
                 if (running) {
                     long wait = Math.max(300, IVS[ivIdx()] * 1000L - (System.currentTimeMillis() - t0));
                     h.postDelayed(loop, wait);
                 }
             });
-        }).start();
-    }
-
-    private static String val(String sum, String k) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/100/0/" + k + "=(\\S+)").matcher(sum);
-        return m.find() ? m.group(1) : null;
+        });
     }
 
     private static String f1(String v) {
         try { return String.format(java.util.Locale.US, "%.1f", Double.parseDouble(v)); } catch (Exception e) { return v; }
     }
 
-    private void showValues(String sum) {
-        String w = val(sum, "11"), t = val(sum, "4"), e = val(sum, "21"), s = val(sum, "31");
+    private void showValues(Api.Values v) {
+        String w = v.watt, t = v.temp, e = v.energy, s = v.power;
         if (s != null) {
             boolean on = "true".equals(s);
             state.setText(on ? "켜짐" : "꺼짐");
@@ -401,8 +405,8 @@ public class MainActivity extends Activity {
         }
         if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
         if (e != null) energy.setText("누적  " + e);
-        upd.setText(new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.KOREA).format(new java.util.Date()) + " 갱신");
-        msg.setText("");
+        upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 갱신");
+        if (msg.length() > 0) msg.setText("");
         // 값이 바뀔 때만 로그에 남긴다.
         String line = "전원=" + s + " W=" + w + " ℃=" + t + " 누적=" + e;
         if (!line.equals(lastShown)) { L.d("값 " + line); lastShown = line; }
@@ -445,13 +449,13 @@ public class MainActivity extends Activity {
         final boolean v = Prefs.flag(this, "inv") ? !on : on;
         say("보내는 중…");
         L.d((on ? "켜기" : "끄기") + " 요청");
-        new Thread(() -> {
+        BG.execute(() -> {
             Api.Res r = Api.setPower(Prefs.get(this, "id"), Prefs.get(this, "auth"), Prefs.get(this, "dev"), v);
             runOnUiThread(() -> {
                 if (r.ok()) { say(on ? "켜기 요청 보냄" : "끄기 요청 보냄"); h.postDelayed(this::startLive, 1500); }
                 else say(fail(r));
             });
-        }).start();
+        });
     }
 
     // ───────── 기기 불러오기 ─────────
@@ -476,7 +480,7 @@ public class MainActivity extends Activity {
         say("기기 목록 찾는 중…");
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth");
         final String term = term();
-        new Thread(() -> {
+        BG.execute(() -> {
             LinkedHashMap<String, String> list = Api.devicesByWidget(id, auth, "");
             if (list.isEmpty()) {
                 java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
@@ -508,7 +512,7 @@ public class MainActivity extends Activity {
                         .setItems(labels, (d, w) -> saveDev(keys.get(w), res.get(keys.get(w))))
                         .setNegativeButton("취소", null).show();
             });
-        }).start();
+        });
     }
 
     /** 루트로 AIPM 저장소에서 기기 ID 모양의 값만 찾는다 (실패하면 빈 목록). */
@@ -517,7 +521,7 @@ public class MainActivity extends Activity {
         try {
             String xml = readAipmPrefs();
             if (xml == null) return out;
-            java.util.regex.Matcher m = java.util.regex.Pattern.compile("DAWONDNS-[A-Za-z0-9_]+-[0-9A-Za-z]+").matcher(xml);
+            java.util.regex.Matcher m = Api.DEV_ID.matcher(xml);
             while (m.find()) if (!out.contains(m.group())) out.add(m.group());
         } catch (Exception ignored) { }
         L.d("AIPM 저장소의 기기 ID " + out.size() + "개");
@@ -613,7 +617,7 @@ public class MainActivity extends Activity {
     private static String[] suArgs(String[] argv) throws Exception {
         Process p = Runtime.getRuntime().exec(argv);
         final java.io.ByteArrayOutputStream err = new java.io.ByteArrayOutputStream();
-        Thread t = new Thread(() -> {
+        Thread t = BG.execute(() -> {
             try (InputStream is = p.getErrorStream()) {
                 byte[] b = new byte[2048];
                 int n;
@@ -654,7 +658,7 @@ public class MainActivity extends Activity {
 
     private void importFromAipm() {
         say("가져오는 중… (루트 허용 창이 뜨면 허용)");
-        new Thread(() -> {
+        BG.execute(() -> {
             String result;
             try {
                 String xml = readAipmPrefs();
@@ -688,7 +692,7 @@ public class MainActivity extends Activity {
                 if (Prefs.loggedIn(this) && Prefs.get(this, "dev").isEmpty()) loadDevices();
                 else startLive();
             });
-        }).start();
+        });
     }
 
     private static String pick(String xml, String key) {
