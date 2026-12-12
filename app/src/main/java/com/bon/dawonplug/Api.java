@@ -247,7 +247,13 @@ final class Api {
                 String pageId = mm.group(2);
                 L.addSecret(pageId);
                 if (pageId.indexOf('/') > 2) L.addSecret(pageId.substring(0, pageId.indexOf('/')));
-                ws.wsMessage = mm.group(1) + pageId + ws.wsSuffix + mm.group(3);
+                // 원본 화면은 기기 목록을 받은 뒤 메시지 끝에 ";기기ID" 를 붙여 보낸다 (원본 비교로 확인).
+                StringBuilder devs = new StringBuilder();
+                Matcher dm = DEV_ID.matcher(ws.deviceList == null ? "" : ws.deviceList);
+                LinkedHashSet<String> seen = new LinkedHashSet<>();
+                while (dm.find()) if (seen.add(dm.group())) devs.append(';').append(dm.group());
+                ws.wsMessage = mm.group(1) + pageId + ws.wsSuffix + mm.group(3) + devs;
+                L.d("웹소켓 메시지에 기기 " + seen.size() + "개 포함");
                 L.d("페이지 아이디와 저장된 아이디: " + (pageId.equals(id) ? "같음" : "다름"));
             }
             Matcher mu = WS_URI.matcher(page);

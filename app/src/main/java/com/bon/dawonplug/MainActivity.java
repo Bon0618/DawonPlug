@@ -208,7 +208,7 @@ public class MainActivity extends Activity {
         sw.setOnCheckedChangeListener((c, v) -> { Prefs.putFlag(this, "nolive", !v); L.d("실시간 갱신 " + (v ? "켬" : "끔")); startLive(); });
         r1.addView(sw);
         c3.addView(r1);
-        c3.addView(caption("보조 조회 주기 (온도·전원) — 전력(W)은 실시간 수신"));
+        c3.addView(caption("실시간이 끊겼을 때 대신 조회하는 주기"));
         LinearLayout st = new LinearLayout(this);
         st.setGravity(Gravity.CENTER_VERTICAL);
         ivText = tv("", 22, cText, true);
@@ -390,8 +390,8 @@ public class MainActivity extends Activity {
                 if (ws == null || ws.wsSuffix == null) { scheduleWsRetry(); return; }
                 live.connect(id, ws, dv, new Live.Listener() {
                     @Override
-                    public void onValues(String w, String wh, org.json.JSONObject raw) {
-                        runOnUiThread(() -> showLive(w, wh));
+                    public void onValues(org.json.JSONObject j) {
+                        runOnUiThread(() -> showLive(j));
                     }
 
                     @Override
@@ -438,14 +438,28 @@ public class MainActivity extends Activity {
         watt.setText(sp);
     }
 
-    private void showLive(String w, String wh) {
+    private static String opt(org.json.JSONObject j, String k) {
+        return j.has(k) && !j.isNull(k) ? j.optString(k) : null;
+    }
+
+    /** 웹소켓으로 받은 값 표시 (원본 제품 목록 화면과 같은 항목). */
+    private void showLive(org.json.JSONObject j) {
         if (isFinishing() || isDestroyed()) return;
         if (lastWsWatt == 0) { say("실시간 수신 중"); toast("실시간 수신 시작"); }
         wsFails = 0;
-        if (w != null) { setWatt(w); lastWsWatt = System.currentTimeMillis(); }
+        lastWsWatt = System.currentTimeMillis();
+        String w = opt(j, "value_watt"), wh = opt(j, "value_watth"), t = opt(j, "value_product_temp"),
+                p = opt(j, "value_power"), cs = opt(j, "conn_status");
+        if (w != null) setWatt(w);
         if (wh != null) energy.setText("사용량  " + fmtKwh(wh) + " kWh");
+        if (t != null) temp.setText("내부온도  " + f1(t) + " ℃");
+        if (p != null) {
+            boolean on = "true".equalsIgnoreCase(p) || "1".equals(p) || "on".equalsIgnoreCase(p);
+            state.setText(on ? "켜짐" : "꺼짐");
+            state.setTextColor(on ? ACCENT : cSub);
+        }
         upd.setText(android.text.format.DateFormat.format("HH:mm:ss", System.currentTimeMillis()) + " 실시간");
-        String line = "실시간 W=" + w + " kWh=" + wh;
+        String line = "실시간 전원=" + p + " W=" + w + " kWh=" + wh + " ℃=" + t + " 연결=" + cs;
         if (!line.equals(lastShown)) { L.d(line); lastShown = line; }
     }
 
@@ -457,6 +471,11 @@ public class MainActivity extends Activity {
     private void tick() {
         if (busy) return;
         if (!Prefs.loggedIn(this) || Prefs.get(this, "dev").isEmpty()) return;
+        // 웹소켓이 연결돼 있으면 원본처럼 따로 조회하지 않는다 (끊겼을 때만 대신 조회).
+        if (live.isOpen() && lastWsWatt > 0) {
+            if (running) h.postDelayed(loop, IVS[ivIdx()] * 1000L);
+            return;
+        }
         busy = true;
         final String id = Prefs.get(this, "id"), auth = Prefs.get(this, "auth"), dv = Prefs.get(this, "dev");
         final String term = term();
@@ -516,7 +535,7 @@ public class MainActivity extends Activity {
         String t = "DawonPlug v" + ver() + " / Android " + Build.VERSION.RELEASE + " / " + Build.MODEL
                 + "\n로그인 값: " + (Prefs.loggedIn(this) ? "있음" : "없음")
                 + ", 기기: " + (Prefs.get(this, "dev").isEmpty() ? "없음" : Prefs.get(this, "dev"))
-                + ", 실시간: " + (Prefs.flag(this, "nolive") ? "끔" : "웹소켓 " + (live.isOpen() ? "연결됨" : "끊김") + ", 보조 " + IVS[ivIdx()] + "초")
+                + ", 실시간: " + (Prefs.flag(this, "nolive") ? "끔" : "웹소켓 " + (live.isOpen() ? "연결됨" : "끊김") + ", 대체 조회 " + IVS[ivIdx()] + "초")
                 + "\n화면: " + msg.getText()
                 + "\n──── 로그 ────\n" + L.dump();
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);

@@ -19,8 +19,8 @@ import okhttp3.WebSocketListener;
  */
 final class Live {
     interface Listener {
-        /** 우리 기기에 대한 값. 없는 항목은 null. */
-        void onValues(String watt, String watth, JSONObject raw);
+        /** 우리 기기에 대한 값 (value_power, value_watt, value_watth, value_product_temp, conn_status). */
+        void onValues(JSONObject j);
         void onState(boolean connected, String why);
     }
 
@@ -75,9 +75,7 @@ final class Live {
                     }
                     msgCount++;
                     if (!did.equals(devId)) return;
-                    String watt = j.has("value_watt") ? j.optString("value_watt") : null;
-                    String watth = j.has("value_watth") ? j.optString("value_watth") : null;
-                    l.onValues(watt, watth, j);
+                    l.onValues(j);
                 } catch (Exception e) {
                     if (msgCount < 3) L.d("웹소켓 메시지 해석 실패 (" + text.length() + "자)");
                     msgCount++;
